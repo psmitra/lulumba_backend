@@ -4,6 +4,7 @@ import {
   API_PREFIX_EXCLUDE,
 } from '@common/constants/api.constants.js';
 import type { EnvironmentVariables } from '@common/config/env.validation.js';
+import { OriginPolicy } from '@common/config/origin-policy.js';
 import { Environment } from '@common/enums/environment.enum.js';
 import { setupSwagger } from '@common/swagger/swagger.setup.js';
 import { CSRF_HEADER } from '@modules/auth/auth.constants.js';
@@ -41,9 +42,10 @@ export function configureApp(
   app.use(helmet({ contentSecurityPolicy: production ? undefined : false }));
   app.use(cookieParser());
 
-  // Exact origin, never a wildcard: credentials (cookies) are allowed.
+  // Production: FRONTEND_URL only. Elsewhere: any origin (reflected, never
+  // a `*` wildcard, which browsers refuse with credentials). See OriginPolicy.
   app.enableCors({
-    origin: [new URL(env.FRONTEND_URL).origin],
+    origin: new OriginPolicy(env).corsOrigin,
     credentials: true,
     allowedHeaders: ['Authorization', 'Content-Type', CSRF_HEADER],
   });

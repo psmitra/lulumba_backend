@@ -23,7 +23,7 @@ export const FollowSchema = SchemaFactory.createForClass(Follow);
 
 // One relationship per pair; also serves follow-status checks.
 FollowSchema.index({ followerId: 1, followingId: 1 }, { unique: true });
-// Following list (and home-feed author ids), newest first.
-FollowSchema.index({ followerId: 1, createdAt: -1 });
-// Followers list and follower count.
-FollowSchema.index({ followingId: 1, createdAt: -1 });
+// Following list (cursor order createdAt, _id) and home-feed author ids.
+FollowSchema.index({ followerId: 1, createdAt: -1, _id: -1 });
+// Followers list (cursor order createdAt, _id) and follower count.
+FollowSchema.index({ followingId: 1, createdAt: -1, _id: -1 });

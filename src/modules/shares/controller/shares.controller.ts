@@ -40,7 +40,12 @@ export class SharesController {
       'device share sheet. Repeats are recorded but counted once.',
   })
   @ApiSuccessResponse(ShareResponseDto, { status: HttpStatus.CREATED })
-  @ApiErrorResponses(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)
+  @ApiErrorResponses(
+    HttpStatus.BAD_REQUEST,
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.NOT_FOUND,
+  )
   async share(
     @CurrentAuth() auth: AuthContext,
     @Param('postId', ParseObjectIdPipe) postId: string,

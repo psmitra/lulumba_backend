@@ -1,15 +1,15 @@
-import { PaginationQueryDto } from '@common/dto/pagination-query.dto.js';
+import { CursorQueryDto } from '@common/dto/cursor-query.dto.js';
 import type {
-  ApiPaginatedResponse as PaginatedBody,
+  ApiCursorResponse,
   ApiResponse,
 } from '@common/response/response.interface.js';
 import {
-  paginatedResponse,
+  cursorResponse,
   successResponse,
 } from '@common/response/response.util.js';
 import {
+  ApiCursorPaginatedResponse,
   ApiErrorResponses,
-  ApiPaginatedResponse,
   ApiSuccessResponse,
 } from '@common/swagger/swagger.decorators.js';
 import { CurrentAuth } from '@modules/auth/decorators/current-auth.decorator.js';
@@ -68,39 +68,47 @@ export class FollowController {
   }
 
   @Get('followers')
-  @ApiOperation({ summary: "A user's followers, newest first" })
-  @ApiPaginatedResponse(FollowListItemDto)
-  @ApiErrorResponses(HttpStatus.NOT_FOUND)
+  @ApiOperation({
+    summary: "A user's followers, newest first",
+    description:
+      'Cursor pages, like every other list: pass `meta.nextCursor` as ' +
+      '`?cursor=` for the next page. Counts are in `/follow-stats`.',
+  })
+  @ApiCursorPaginatedResponse(FollowListItemDto)
+  @ApiErrorResponses(HttpStatus.BAD_REQUEST, HttpStatus.NOT_FOUND)
   async followers(
     @CurrentAuth() auth: AuthContext,
     @Param() { userId }: UserIdParamDto,
-    @Query() query: PaginationQueryDto,
-  ): Promise<PaginatedBody<FollowListItemDto>> {
-    return paginatedResponse(
-      await this.followService.listFollowers(
-        auth.externalUserId,
-        userId,
-        query,
-      ),
+    @Query() query: CursorQueryDto,
+  ): Promise<ApiCursorResponse<FollowListItemDto>> {
+    const { items, meta } = await this.followService.listFollowers(
+      auth.externalUserId,
+      userId,
+      query,
     );
+    return cursorResponse(items, meta);
   }
 
   @Get('following')
-  @ApiOperation({ summary: 'Users a user follows, newest first' })
-  @ApiPaginatedResponse(FollowListItemDto)
-  @ApiErrorResponses(HttpStatus.NOT_FOUND)
+  @ApiOperation({
+    summary: 'Users a user follows, newest first',
+    description:
+      'Cursor pages, like every other list: pass `meta.nextCursor` as ' +
+      '`?cursor=` for the next page. Counts are in `/follow-stats`.',
+  })
+  @ApiCursorPaginatedResponse(FollowListItemDto)
+  @ApiErrorResponses(HttpStatus.BAD_REQUEST, HttpStatus.NOT_FOUND)
   async following(
     @CurrentAuth() auth: AuthContext,
     @Param() { userId }: UserIdParamDto,
-    @Query() query: PaginationQueryDto,
-  ): Promise<PaginatedBody<FollowListItemDto>> {
-    return paginatedResponse(
-      await this.followService.listFollowing(
-        auth.externalUserId,
-        userId,
-        query,
-      ),
+    @Query() query: CursorQueryDto,
+  ): Promise<ApiCursorResponse<FollowListItemDto>> {
+    const { items, meta } = await this.followService.listFollowing(
+      auth.externalUserId,
+      userId,
+      query,
     );
+    return cursorResponse(items, meta);
   }
 
   @Get('follow-stats')

@@ -174,7 +174,9 @@ describe('sign in with GhanaWorks', () => {
     expect(callback.headers.location).toBe(`${FRONTEND_URL}/`);
     const refreshCookie = cookieFrom(callback, 'lulumba_rt')!;
     expect(refreshCookie).toMatch(/HttpOnly/);
-    expect(refreshCookie).toMatch(/SameSite=Strict/);
+    expect(refreshCookie).toMatch(/Secure/);
+    // APP_ENV=test is not production: cross-site (see auth-origins specs).
+    expect(refreshCookie).toMatch(/SameSite=None/);
     expect(refreshCookie).toMatch(/Path=\/api\/v1\/auth/);
 
     const refreshed = await refresh(pair(refreshCookie)).expect(200);
@@ -465,18 +467,13 @@ describe('refresh', () => {
     await me(res.body.data.accessToken).expect(200);
   });
 
-  it('allows CORS only from the frontend', async () => {
-    const preflight = (origin: string) =>
-      request(http)
-        .options('/api/v1/auth/refresh')
-        .set('Origin', origin)
-        .set('Access-Control-Request-Method', 'POST');
-
-    const ok = await preflight(FRONTEND_URL);
+  it('allows CORS with credentials from the frontend', async () => {
+    const ok = await request(http)
+      .options('/api/v1/auth/refresh')
+      .set('Origin', FRONTEND_URL)
+      .set('Access-Control-Request-Method', 'POST');
     expect(ok.headers['access-control-allow-origin']).toBe(FRONTEND_URL);
     expect(ok.headers['access-control-allow-credentials']).toBe('true');
-    const evil = await preflight('https://evil.example');
-    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
   });
 });
 
@@ -552,6 +549,59 @@ describe('API docs', () => {
       ].schema.properties.data,
     ).toEqual({ $ref: '#/components/schemas/ProfileResponseDto' });
   });
+
+  it('lists this API as the server', async () => {
+    const { body } = await request(http).get('/docs/json').expect(200);
+    expect(body.servers).toEqual([
+      { url: new URL(REDIRECT_URI).origin, description: expect.any(String) },
+    ]);
+  });
+
+  it('gives every error example its own endpoint path and inputs', async () => {
+    const { body } = await request(http).get('/docs/json').expect(200);
+    const example = (path: string, method: string, status: string) =>
+      body.paths[path][method].responses[status].content['application/json']
+        .example;
+
+    const loginError = example('/api/v1/auth/login', 'get', '400').error;
+    expect(loginError.path).toBe('/api/v1/auth/login');
+    // One of the endpoint's own inputs, not another endpoint's.
+    expect(['prompt', 'return_to']).toContain(loginError.details[0].field);
+    // A body field when the endpoint has no query or path parameters.
+    expect(
+      example('/api/v1/posts', 'post', '400').error.details[0].field,
+    ).not.toBe('page');
+    expect(example('/api/v1/auth/logout', 'post', '401').error.path).toBe(
+      '/api/v1/auth/logout',
+    );
+    expect(
+      example('/api/v1/users/{userId}/follow', 'post', '404').error.path,
+    ).toBe('/api/v1/users/5001/follow');
+
+    // No example points at another endpoint, and every one is described.
+    for (const [path, item] of Object.entries(body.paths)) {
+      for (const operation of Object.values(item as object)) {
+        for (const response of Object.values(
+          (operation as { responses?: object }).responses ?? {},
+        )) {
+          const error = (
+            response as {
+              content?: Record<string, { example?: { error?: object } }>;
+            }
+          ).content?.['application/json']?.example?.error as
+            { path: string } | undefined;
+          if (!error) continue;
+          const pattern = new RegExp(
+            `^${path.replace(/\{[^}]+\}/g, '[^/]+')}$`,
+          );
+          expect(error.path).toMatch(pattern);
+          expect((response as { description: string }).description).not.toBe(
+            '',
+          );
+        }
+      }
+    }
+  });
 });
 
 describe('follow', () => {
@@ -585,7 +635,11 @@ describe('follow', () => {
       isFollowing: false,
       isMe: true,
     });
-    expect(followers.body.meta).toMatchObject({ total: 1, page: 1 });
+    expect(followers.body.meta).toEqual({
+      limit: expect.any(Number),
+      nextCursor: null,
+      hasMore: false,
+    });
 
     const stats = await request(http)
       .get(`${bobUrl}/follow-stats`)
@@ -611,6 +665,60 @@ describe('follow', () => {
       .set(as(aliceToken))
       .expect(200);
     expect(after.body.data).toHaveLength(0);
+  });
+
+  it('pages followers with cursors, newest first, without duplicates', async () => {
+    const star = ghanaWorksUser();
+    const { accessToken: starToken } = await signIn(star);
+    const fans = Array.from({ length: 5 }, () => ghanaWorksUser());
+    for (const fan of fans) {
+      const { accessToken } = await signIn(fan);
+      await request(http)
+        .post(`/api/v1/users/${star.id}/follow`)
+        .set(as(accessToken))
+        .expect(200);
+    }
+    const page = (cursor?: string) =>
+      request(http)
+        .get(`/api/v1/users/${star.id}/followers`)
+        .query({ limit: 2, ...(cursor ? { cursor } : {}) })
+        .set(as(starToken))
+        .expect(200);
+
+    const first = await page();
+    expect(first.body.meta).toMatchObject({ limit: 2, hasMore: true });
+
+    // Someone new follows mid-scroll: with page numbers everyone would shift
+    // and page 2 would repeat a fan. Cursors continue where they left off.
+    const late = ghanaWorksUser();
+    const { accessToken: lateToken } = await signIn(late);
+    await request(http)
+      .post(`/api/v1/users/${star.id}/follow`)
+      .set(as(lateToken))
+      .expect(200);
+
+    const seen = first.body.data.map(
+      (item: { user: { userId: string } }) => item.user.userId,
+    );
+    let cursor: string | null = first.body.meta.nextCursor;
+    while (cursor) {
+      const next = await page(cursor);
+      seen.push(
+        ...next.body.data.map(
+          (item: { user: { userId: string } }) => item.user.userId,
+        ),
+      );
+      cursor = next.body.meta.nextCursor;
+    }
+    // All five original fans, newest first, each once; the late one is
+    // only on a fresh first page.
+    expect(seen).toEqual(fans.map((fan) => String(fan.id)).reverse());
+
+    await request(http)
+      .get(`/api/v1/users/${star.id}/followers`)
+      .query({ cursor: 'forged' })
+      .set(as(starToken))
+      .expect(400);
   });
 
   it('rejects self-follows, unknown users and blocked users', async () => {

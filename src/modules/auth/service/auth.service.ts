@@ -31,10 +31,15 @@ import type { AuthContext } from '../interfaces/auth-context.interface.js';
 export interface LoginStart {
   authorizeUrl: string;
   /**
-   * `<state>.<verifier>[.none]`, kept in the OAuth cookie until the callback.
-   * The `.none` suffix marks a silent (`prompt=none`) login.
+   * `<state>.<verifier>.<options>`, kept in the OAuth cookie until the
+   * callback. `<options>` is base64url JSON of LoginOptions.
    */
   oauthCookie: string;
+}
+
+export interface LoginOptions extends AuthorizeOptions {
+  /** Frontend URL to land on after the callback (an allowed origin). */
+  returnTo?: string;
 }
 
 export interface LoginResult {
@@ -43,8 +48,6 @@ export interface LoginResult {
   user: GhanaWorksUser;
   profile: ProfileEntity;
 }
-
-const SILENT_MARK = 'none';
 
 @Injectable()
 export class AuthService implements OnApplicationBootstrap {
@@ -68,26 +71,46 @@ export class AuthService implements OnApplicationBootstrap {
     }
   }
 
-  startLogin(options: AuthorizeOptions = {}): LoginStart {
+  startLogin(options: LoginOptions = {}): LoginStart {
     const state = randomToken(16);
     const verifier = randomToken(32);
-    const parts = [state, verifier];
-    if (options.prompt === 'none') {
-      parts.push(SILENT_MARK);
-    }
+    const stored: LoginOptions = {
+      ...(options.prompt ? { prompt: options.prompt } : {}),
+      ...(options.returnTo ? { returnTo: options.returnTo } : {}),
+    };
+    const encoded = Buffer.from(JSON.stringify(stored)).toString('base64url');
     return {
       authorizeUrl: this.ghanaWorks.authorizeUrl(
         state,
         pkceS256Challenge(verifier),
-        options,
+        options.prompt ? { prompt: options.prompt } : {},
       ),
-      oauthCookie: parts.join('.'),
+      oauthCookie: `${state}.${verifier}.${encoded}`,
     };
   }
 
-  /** Whether the OAuth cookie belongs to a `prompt=none` login. */
-  isSilentLogin(oauthCookie: string | undefined): boolean {
-    return (oauthCookie ?? '').split('.')[2] === SILENT_MARK;
+  /**
+   * The options saved by startLogin. Never throws: a missing or damaged
+   * cookie means no options.
+   */
+  loginOptions(oauthCookie: string | undefined): LoginOptions {
+    const encoded = (oauthCookie ?? '').split('.')[2];
+    if (!encoded) {
+      return {};
+    }
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(encoded, 'base64url').toString('utf8'),
+      ) as Record<string, unknown>;
+      return {
+        ...(parsed.prompt === 'none' ? { prompt: 'none' as const } : {}),
+        ...(typeof parsed.returnTo === 'string'
+          ? { returnTo: parsed.returnTo }
+          : {}),
+      };
+    } catch {
+      return {};
+    }
   }
 
   /**

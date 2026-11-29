@@ -96,6 +96,15 @@ Login requests the scopes `profile users.read favorites.read favorites.write` (o
 
 Testing the API without a frontend: set `DEV_SHOW_TOKENS=true` in `.env` and open `/api/v1/auth/login` in a browser that is signed in to GhanaWorks. Instead of redirecting to `FRONTEND_URL`, the callback shows your access token, refresh token, decoded claims and profile as JSON. Use the access token in Swagger (`/docs` → Authorize), Postman or curl; it lasts 15 minutes, then open `/api/v1/auth/login` again. The app refuses to start with it when `APP_ENV=production`.
 
+**Which frontends may use the API** depends on `APP_ENV`:
+
+| `APP_ENV` | Allowed origins (CORS, `/auth/refresh`, `return_to`) | Refresh cookie |
+|---|---|---|
+| `production` | `FRONTEND_URL` only | `SameSite=Strict` |
+| anything else (`development`, `test`, `staging`) | any origin | `SameSite=None; Secure` |
+
+So a frontend on a laptop can use a hosted staging server. It signs in with `/api/v1/auth/login?return_to=http://localhost:5173` and lands back on localhost. The server must use HTTPS, and the developer should use Chrome, since Safari and Firefox block cross-site cookies. Outside production any website can use a signed-in user's session on that server, so never point real users at a non-production API. In production, `return_to` only accepts URLs on `FRONTEND_URL`.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

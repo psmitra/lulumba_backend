@@ -1,6 +1,7 @@
-import type { PaginationQueryDto } from '@common/dto/pagination-query.dto.js';
+import type { CursorQueryDto } from '@common/dto/cursor-query.dto.js';
 import { DuplicateKeyError } from '@common/exceptions/duplicate-key.error.js';
-import type { PaginatedResult } from '@common/interfaces/pagination.interface.js';
+import type { CursorMeta } from '@common/response/response.interface.js';
+import { cursorMeta, parseCursorQuery } from '@common/utils/cursor.util.js';
 import type { FollowEntity } from '@app-types/follow.types.js';
 import { BlockRepository } from '@database/repositories/block.repository.js';
 import { FollowRepository } from '@database/repositories/follow.repository.js';
@@ -16,6 +17,11 @@ import type {
   FollowListItemDto,
   FollowStatsResponseDto,
 } from '../dto/follow-response.dto.js';
+
+export interface FollowListPage {
+  items: FollowListItemDto[];
+  meta: CursorMeta;
+}
 
 @Injectable()
 export class FollowService {
@@ -52,32 +58,36 @@ export class FollowService {
     await this.follows.deletePair(followerId, followingId);
   }
 
-  /** People who follow `userId`, newest first. */
+  /** People who follow `userId`, newest first (cursor pages). */
   async listFollowers(
     callerId: string,
     userId: string,
-    query: PaginationQueryDto,
-  ): Promise<PaginatedResult<FollowListItemDto>> {
+    query: CursorQueryDto,
+  ): Promise<FollowListPage> {
+    const after = parseCursorQuery(query.cursor);
     await this.assertActiveUser(userId);
-    const page = await this.follows.findPaginated(
+    const page = await this.follows.findCursorPage(
       { followingId: userId },
-      { page: query.page, limit: query.limit },
+      query.limit,
+      after,
     );
-    return this.withProfiles(callerId, page, (follow) => follow.followerId);
+    return this.withProfiles(callerId, page, query.limit, (f) => f.followerId);
   }
 
-  /** People `userId` follows, newest first. */
+  /** People `userId` follows, newest first (cursor pages). */
   async listFollowing(
     callerId: string,
     userId: string,
-    query: PaginationQueryDto,
-  ): Promise<PaginatedResult<FollowListItemDto>> {
+    query: CursorQueryDto,
+  ): Promise<FollowListPage> {
+    const after = parseCursorQuery(query.cursor);
     await this.assertActiveUser(userId);
-    const page = await this.follows.findPaginated(
+    const page = await this.follows.findCursorPage(
       { followerId: userId },
-      { page: query.page, limit: query.limit },
+      query.limit,
+      after,
     );
-    return this.withProfiles(callerId, page, (follow) => follow.followingId);
+    return this.withProfiles(callerId, page, query.limit, (f) => f.followingId);
   }
 
   /** Counts for `userId`, and how the caller relates to them. */
@@ -99,14 +109,15 @@ export class FollowService {
   /**
    * Attaches each listed user's profile and whether the caller follows them,
    * in two queries per page. Users whose profile is gone or disabled are left
-   * out, so a page can hold fewer than `limit` items; `total` still counts
-   * them.
+   * out, so a page can hold fewer than `limit` items; the cursor still comes
+   * from the raw page, so they never end the list early.
    */
   private async withProfiles(
     callerId: string,
-    page: PaginatedResult<FollowEntity>,
+    page: { items: FollowEntity[]; hasMore: boolean },
+    limit: number,
     listedUserId: (follow: FollowEntity) => string,
-  ): Promise<PaginatedResult<FollowListItemDto>> {
+  ): Promise<FollowListPage> {
     const userIds = page.items.map(listedUserId);
     const [profiles, followedIds] = await Promise.all([
       this.profiles.findByExternalUserIds(userIds),
@@ -129,7 +140,7 @@ export class FollowService {
         isMe: userId === callerId,
       });
     }
-    return { ...page, items };
+    return { items, meta: cursorMeta(page, limit) };
   }
 
   private async assertActiveUser(userId: string): Promise<void> {

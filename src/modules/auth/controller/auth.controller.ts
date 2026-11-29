@@ -1,4 +1,5 @@
 import type { EnvironmentVariables } from '@common/config/env.validation.js';
+import { OriginPolicy } from '@common/config/origin-policy.js';
 import { API_BASE_PATH } from '@common/constants/api.constants.js';
 import type { ApiResponse } from '@common/response/response.interface.js';
 import { successResponse } from '@common/response/response.util.js';
@@ -60,6 +61,14 @@ export class AuthController {
   private readonly frontendUrl: string;
   private readonly secureCookies: boolean;
   private readonly devShowTokens: boolean;
+  /** FRONTEND_URL only in production, any origin elsewhere. */
+  private readonly origins: OriginPolicy;
+  /**
+   * Outside production the refresh cookie is SameSite=None, so frontends on
+   * other sites (e.g. localhost) receive it. Browsers drop SameSite=None
+   * cookies that aren't Secure, so it stays Strict with COOKIE_SECURE=false.
+   */
+  private readonly crossSiteRefresh: boolean;
 
   constructor(
     private readonly auth: AuthService,
@@ -68,6 +77,11 @@ export class AuthController {
     this.frontendUrl = config.get('FRONTEND_URL', { infer: true });
     this.secureCookies = config.get('COOKIE_SECURE', { infer: true });
     this.devShowTokens = config.get('DEV_SHOW_TOKENS', { infer: true });
+    this.origins = new OriginPolicy({
+      APP_ENV: config.get('APP_ENV', { infer: true }),
+      FRONTEND_URL: this.frontendUrl,
+    });
+    this.crossSiteRefresh = this.origins.allowsAnyOrigin && this.secureCookies;
   }
 
   /** Step 1: the "Sign in" link. Redirects to GhanaWorks. */
@@ -86,18 +100,35 @@ export class AuthController {
       'Silent sign-in: no GhanaWorks screen. If the user is not signed in to ' +
       'GhanaWorks, they come back with `?auth_error=login_required`.',
   })
+  @ApiQuery({
+    name: 'return_to',
+    required: false,
+    description:
+      'Frontend URL to land on after sign-in (default FRONTEND_URL), e.g. ' +
+      '`http://localhost:5173`. In production it must be on FRONTEND_URL; ' +
+      'on other servers any http(s) URL is accepted.',
+  })
   @ApiFoundResponse({ description: 'Redirect to the GhanaWorks login page' })
   @ApiErrorResponses(HttpStatus.BAD_REQUEST)
   login(
     @Query('prompt') prompt: string | undefined,
+    @Query('return_to') returnTo: string | undefined,
     @Res() res: Response,
   ): void {
     if (prompt !== undefined && prompt !== 'none') {
       throw new BadRequestException('prompt must be "none" or omitted');
     }
-    const { authorizeUrl, oauthCookie } = this.auth.startLogin(
-      prompt === 'none' ? { prompt } : {},
-    );
+    if (returnTo !== undefined && !this.origins.isAllowedReturnTo(returnTo)) {
+      throw new BadRequestException(
+        this.origins.allowsAnyOrigin
+          ? 'return_to must be an absolute http(s) URL'
+          : 'return_to must be a URL on FRONTEND_URL',
+      );
+    }
+    const { authorizeUrl, oauthCookie } = this.auth.startLogin({
+      ...(prompt === 'none' ? { prompt } : {}),
+      ...(returnTo ? { returnTo } : {}),
+    });
     res.cookie(OAUTH_COOKIE.name, oauthCookie, this.cookie(OAUTH_COOKIE));
     res.redirect(authorizeUrl);
   }
@@ -108,6 +139,7 @@ export class AuthController {
    * which then calls POST /auth/refresh for its access token.
    * With DEV_SHOW_TOKENS=true it shows the tokens as JSON instead.
    * Failures go to FRONTEND_URL?auth_error=<code>, see loginErrorCode().
+   * Both land on `return_to` instead when /auth/login was given one.
    */
   @Public()
   @Get('callback')
@@ -121,30 +153,36 @@ export class AuthController {
   ): Promise<void> {
     const oauthCookie = readCookie(req, OAUTH_COOKIE.name);
     res.clearCookie(OAUTH_COOKIE.name, this.cookie(OAUTH_COOKIE, false));
+    const options = this.auth.loginOptions(oauthCookie);
+    // Checked again here: APP_ENV may have changed since /auth/login.
+    const returnTo =
+      options.returnTo && this.origins.isAllowedReturnTo(options.returnTo)
+        ? options.returnTo
+        : undefined;
 
     if (error) {
-      const silent = this.auth.isSilentLogin(oauthCookie);
       return this.backToFrontend(
         res,
-        silent && error === 'access_denied'
+        options.prompt === 'none' && error === 'access_denied'
           ? 'login_required'
           : sanitizeErrorCode(error),
+        returnTo,
       );
     }
     if (!code || !state) {
-      return this.backToFrontend(res, 'invalid_request');
+      return this.backToFrontend(res, 'invalid_request', returnTo);
     }
     let login: LoginResult;
     try {
       login = await this.auth.completeLogin(code, state, oauthCookie);
     } catch (failure) {
-      return this.backToFrontend(res, loginErrorCode(failure));
+      return this.backToFrontend(res, loginErrorCode(failure), returnTo);
     }
     this.setRefreshCookie(res, login.tokens);
     if (this.devShowTokens) {
       return this.showTokens(req, res, login);
     }
-    this.backToFrontend(res);
+    this.backToFrontend(res, undefined, returnTo);
   }
 
   /** Step 3: React gets (and later renews) its access token. */
@@ -289,8 +327,13 @@ export class AuthController {
     });
   }
 
-  private backToFrontend(res: Response, error?: string): void {
-    const url = new URL(this.frontendUrl);
+  /** `returnTo` (already checked) or FRONTEND_URL, plus `auth_error`. */
+  private backToFrontend(
+    res: Response,
+    error?: string,
+    returnTo?: string,
+  ): void {
+    const url = new URL(returnTo ?? this.frontendUrl);
     if (error) {
       url.searchParams.set('auth_error', error);
     }
@@ -298,14 +341,18 @@ export class AuthController {
   }
 
   // Host-only (no Domain), HttpOnly cookies scoped to the auth routes.
+  // Outside production the refresh cookie is SameSite=None (see
+  // crossSiteRefresh); the CSRF guard's header check still applies.
   private cookie(
     spec: typeof REFRESH_COOKIE | typeof OAUTH_COOKIE,
     withMaxAge = true,
   ): CookieOptions {
+    const sameSite =
+      spec === REFRESH_COOKIE && this.crossSiteRefresh ? 'none' : spec.sameSite;
     return {
       httpOnly: true,
       secure: this.secureCookies,
-      sameSite: spec.sameSite,
+      sameSite,
       path: spec.path,
       ...(withMaxAge ? { maxAge: spec.maxAgeMs } : {}),
     };

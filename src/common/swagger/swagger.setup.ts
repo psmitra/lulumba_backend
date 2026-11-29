@@ -4,6 +4,7 @@ import { CSRF_HEADER, REFRESH_COOKIE } from '@modules/auth/auth.constants.js';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ApiErrorResponseDto } from './swagger.dto.js';
+import { personalizeErrorExamples } from './swagger.examples.js';
 
 export const SWAGGER_PATH = 'docs';
 
@@ -56,11 +57,17 @@ export function setupSwagger(
       SWAGGER_AUTH.csrf,
     )
     .addSecurityRequirements(SWAGGER_AUTH.bearer)
+    // This API's own public address: the origin of its GhanaWorks callback.
+    .addServer(
+      new URL(env.GHANAWORKS_REDIRECT_URI).origin,
+      `${env.APP_NAME} API (${env.APP_ENV})`,
+    )
     .build();
 
   const document = SwaggerModule.createDocument(app, config, {
     extraModels: [ApiErrorResponseDto],
   });
+  personalizeErrorExamples(document);
 
   SwaggerModule.setup(SWAGGER_PATH, app, document, {
     jsonDocumentUrl: SWAGGER_EXPORT_PATHS.json,

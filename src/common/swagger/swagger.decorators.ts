@@ -70,12 +70,17 @@ export function ApiCursorPaginatedResponse(
   );
 }
 
-/** Documents error statuses with the AllExceptionsFilter body. */
+/**
+ * Documents error statuses with the AllExceptionsFilter body. The example's
+ * `path` and 400 `details` are filled in per endpoint by
+ * personalizeErrorExamples() once the document is built.
+ */
 export function ApiErrorResponses(...statuses: HttpStatus[]) {
   return applyDecorators(
     ...statuses.map((status) =>
       ApiResponse({
         status,
+        description: ERROR_MESSAGES[status] ?? 'Request failed',
         type: ApiErrorResponseDto,
         example: errorExample(status),
       }),
@@ -102,10 +107,15 @@ function errorExample(status: HttpStatus): ApiErrorResponseDto {
     error: {
       statusCode: status,
       code: HttpStatus[status] ?? 'ERROR',
+      // Placeholders; replaced per endpoint (see ApiErrorResponses).
       ...(status === HttpStatus.BAD_REQUEST
-        ? { details: [{ field: 'page', message: 'page must be an integer' }] }
+        ? {
+            details: [
+              { field: 'field', message: 'field has an invalid value' },
+            ],
+          }
         : {}),
-      path: '/api/v1/users/5001/follow',
+      path: '/api/v1/...',
       timestamp: '2026-11-01T21:47:00.009Z',
     },
   };
