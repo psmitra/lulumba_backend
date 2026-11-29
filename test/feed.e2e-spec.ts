@@ -235,6 +235,39 @@ describe('GET /feed/latest', () => {
   });
 });
 
+describe('GET /feed/following', () => {
+  it('has only people you follow, newest first, with their followers-only posts', async () => {
+    const [me, friend, other, stranger] = [
+      await t.user(),
+      await t.user(),
+      await t.user(),
+      await t.user(),
+    ];
+    // Following nobody: an empty list, not an error.
+    expect(ids(await feed(me, 'following').expect(200))).toEqual([]);
+
+    await follow(me, friend);
+    await follow(me, other);
+    const friendPublic = await t.createPost(friend);
+    const otherFollowers = await t.createPost(other, 'followers');
+    const { postId: friendVideo } = await postWith(friend, 'video');
+    const strangerPost = await t.createPost(stranger);
+    const mine = await t.createPost(me);
+    const reportedByMe = await t.createPost(friend);
+    await report(me, reportedByMe);
+
+    const seen = await allPages(me, 'following');
+    expect(seen).toEqual([friendVideo, otherFollowers, friendPublic]);
+    for (const excluded of [strangerPost, mine, reportedByMe]) {
+      expect(seen).not.toContain(excluded);
+    }
+
+    expect(await allPages(me, 'following', { type: 'video' })).toEqual([
+      friendVideo,
+    ]);
+  });
+});
+
 describe('GET /feed/recommended', () => {
   it("only has public posts from people you don't follow", async () => {
     const [me, friend, stranger] = [

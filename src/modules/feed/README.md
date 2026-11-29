@@ -5,7 +5,7 @@ each feed shows, in what order, and why. All the numbers below live in
 [`feed.constants.ts`](feed.constants.ts), so this page and that file must
 change together.
 
-## The six endpoints
+## The seven endpoints
 
 All of them need a signed-in user (Bearer token) and return the usual
 cursor page: `data` is a list of post cards (author, attachments, counts,
@@ -15,6 +15,7 @@ cursor page: `data` is a list of post cards (author, attachments, counts,
 | ----------------------- | ----------------------------------------------------------------- | ------------------------------------- |
 | `GET /feed/home`        | People you follow + your own posts, plus some discovery posts     | **Ranked**                            |
 | `GET /feed/latest`      | Everything you are allowed to see. `?type=photo\|video\|document` | Newest first                          |
+| `GET /feed/following`   | Only people you follow (not you). `?type=photo\|video\|document`  | Newest first                          |
 | `GET /feed/recommended` | Popular public posts from people you **don't** follow             | **Ranked**                            |
 | `GET /feed/videos`      | Posts with a ready (playable) video                               | `?sort=latest` (default) or `popular` |
 | `GET /feed/pictures`    | Posts with a ready photo                                          | `?sort=latest` (default) or `popular` |
@@ -176,6 +177,14 @@ Every post you are allowed to see, newest first. That means public posts by
 anyone, plus followers-only posts by people you follow, plus your own. The
 optional `?type=photo|video|document` keeps only posts that have that kind
 of attachment.
+
+### `GET /feed/following`
+
+The Subscriptions page: posts by people you follow, newest first, including
+their followers-only posts. Your own posts and discovery posts are not in it,
+and it is not ranked, so a followed post never drops out because others
+scored higher. Takes the same `?type=` as latest. Following nobody gives an
+empty list.
 
 ### `GET /feed/videos`, `/feed/pictures`, `/feed/documents`
 

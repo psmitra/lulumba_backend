@@ -3,7 +3,7 @@ import { Notification } from '@database/schemas/notification.schema.js';
 import { isValidObjectId } from '@common/utils/object-id.util.js';
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { Model } from 'mongoose';
+import { Types, type Model } from 'mongoose';
 import {
   BaseCrudRepository,
   toPlainEntity,
@@ -41,6 +41,48 @@ export class NotificationRepository extends BaseCrudRepository<
       { $set: { isRead: true, readAt: new Date() } },
     );
     return result.modifiedCount;
+  }
+
+  /**
+   * Marks the recipient's own notifications among `ids` as read; others'
+   * ids are ignored. Resolves to the number newly marked.
+   */
+  async markManyRead(recipientId: string, ids: string[]): Promise<number> {
+    const valid = ids
+      .filter(isValidObjectId)
+      .map((id) => new Types.ObjectId(id));
+    if (valid.length === 0) {
+      return 0;
+    }
+    const result = await this.model.updateMany(
+      { _id: { $in: valid }, recipientId, isRead: false },
+      { $set: { isRead: true, readAt: new Date() } },
+    );
+    return result.modifiedCount;
+  }
+
+  /** Every notification about a post (it was deleted). */
+  async deleteForPost(postId: string): Promise<void> {
+    if (!isValidObjectId(postId)) return;
+    await this.model.deleteMany({ postId: new Types.ObjectId(postId) });
+  }
+
+  /**
+   * Notifications about one comment itself (comment, like, mention on it),
+   * not about its replies, which survive under a "[deleted]" marker.
+   */
+  async deleteForComment(commentId: string): Promise<void> {
+    if (!isValidObjectId(commentId)) return;
+    await this.model.deleteMany({
+      commentId: new Types.ObjectId(commentId),
+      replyId: { $exists: false },
+    });
+  }
+
+  /** Notifications about one reply (reply, like, mention on it). */
+  async deleteForReply(replyId: string): Promise<void> {
+    if (!isValidObjectId(replyId)) return;
+    await this.model.deleteMany({ replyId: new Types.ObjectId(replyId) });
   }
 
   protected toEntity(document: LeanDocument<Notification>): NotificationEntity {

@@ -25,6 +25,12 @@ export class CommentResponseDto {
   @ApiProperty({ description: 'Fetch them from GET /comments/{id}/replies' })
   repliesCount: number;
 
+  @ApiProperty({ example: 3 })
+  likesCount: number;
+
+  @ApiProperty({ description: 'The caller liked it' })
+  isLiked: boolean;
+
   @ApiProperty({
     description: 'Deleted, but shown as "[deleted]" because it has replies',
   })
@@ -55,6 +61,12 @@ export class ReplyResponseDto {
 
   @ApiProperty()
   body: string;
+
+  @ApiProperty({ example: 3 })
+  likesCount: number;
+
+  @ApiProperty({ description: 'The caller liked it' })
+  isLiked: boolean;
 
   @ApiProperty()
   isEdited: boolean;

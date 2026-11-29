@@ -5,6 +5,7 @@ import { cursorMeta, parseCursorQuery } from '@common/utils/cursor.util.js';
 import type { FollowEntity } from '@app-types/follow.types.js';
 import { BlockRepository } from '@database/repositories/block.repository.js';
 import { FollowRepository } from '@database/repositories/follow.repository.js';
+import { NotificationsService } from '@modules/notifications/service/notifications.service.js';
 import { ProfilesService } from '@modules/profiles/service/profiles.service.js';
 import {
   BadRequestException,
@@ -29,6 +30,7 @@ export class FollowService {
     private readonly follows: FollowRepository,
     private readonly blocks: BlockRepository,
     private readonly profiles: ProfilesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Idempotent: following someone already followed returns that follow. */
@@ -42,7 +44,9 @@ export class FollowService {
     }
 
     try {
-      return await this.follows.create({ followerId, followingId });
+      const follow = await this.follows.create({ followerId, followingId });
+      await this.notifications.followed(followerId, followingId);
+      return follow;
     } catch (error) {
       // Already following (or a concurrent request won the race).
       if (error instanceof DuplicateKeyError) {

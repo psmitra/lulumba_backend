@@ -297,3 +297,99 @@ describe('deleting a comment', () => {
     expect(await counts(postId)).toBe(0);
   });
 });
+
+describe('likes on comments and replies', () => {
+  const likeUrl = (kind: 'comments' | 'replies', id: string) =>
+    `/api/v1/${kind}/${id}/like`;
+
+  it('likes and unlikes idempotently, with counts and isLiked', async () => {
+    const owner = await t.user();
+    const fan = await t.user();
+    const other = await t.user();
+    const postId = await t.createPost(owner);
+    const c = (await comment(owner, postId, 'Nice').expect(201)).body.data
+      .id as string;
+    const r = (await reply(owner, c, 'Thanks').expect(201)).body.data
+      .id as string;
+
+    for (let i = 0; i < 2; i++) {
+      const res = await request(t.http)
+        .put(likeUrl('comments', c))
+        .set(as(fan))
+        .expect(200);
+      expect(res.body.data).toEqual({ liked: true, likesCount: 1 });
+    }
+    await request(t.http)
+      .put(likeUrl('comments', c))
+      .set(as(other))
+      .expect(200);
+    const replyLike = await request(t.http)
+      .put(likeUrl('replies', r))
+      .set(as(fan))
+      .expect(200);
+    expect(replyLike.body.data).toEqual({ liked: true, likesCount: 1 });
+
+    const list = await request(t.http)
+      .get(`/api/v1/posts/${postId}/comments`)
+      .set(as(fan))
+      .expect(200);
+    expect(list.body.data[0]).toMatchObject({ likesCount: 2, isLiked: true });
+    const asOwner = await request(t.http)
+      .get(`/api/v1/posts/${postId}/comments`)
+      .set(as(owner))
+      .expect(200);
+    expect(asOwner.body.data[0]).toMatchObject({ isLiked: false });
+    const replies = await request(t.http)
+      .get(`/api/v1/comments/${c}/replies`)
+      .set(as(fan))
+      .expect(200);
+    expect(replies.body.data[0]).toMatchObject({
+      likesCount: 1,
+      isLiked: true,
+    });
+
+    for (let i = 0; i < 2; i++) {
+      const res = await request(t.http)
+        .delete(likeUrl('comments', c))
+        .set(as(fan))
+        .expect(200);
+      expect(res.body.data).toEqual({ liked: false, likesCount: 1 });
+    }
+  });
+
+  it('checks the route kind, post access and blocks', async () => {
+    const owner = await t.user();
+    const fan = await t.user();
+    const blocked = await t.user();
+    const postId = await t.createPost(owner);
+    const c = (await comment(owner, postId, 'Hi').expect(201)).body.data
+      .id as string;
+    const r = (await reply(owner, c, 'Hi again').expect(201)).body.data
+      .id as string;
+
+    // A reply id on the comment route, and the other way round, is 404.
+    await request(t.http).put(likeUrl('comments', r)).set(as(fan)).expect(404);
+    await request(t.http).put(likeUrl('replies', c)).set(as(fan)).expect(404);
+    await request(t.http).put(likeUrl('comments', c)).expect(401);
+
+    await t.connection.collection('blocks').insertOne({
+      blockerId: owner.id,
+      blockedId: blocked.id,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    // Blocked by the post's author: the post (and its comments) are hidden.
+    await request(t.http)
+      .put(likeUrl('comments', c))
+      .set(as(blocked))
+      .expect(404);
+
+    const secret = await t.createPost(owner, 'followers');
+    const hidden = (await comment(owner, secret, 'Only fans').expect(201)).body
+      .data.id as string;
+    await request(t.http)
+      .put(likeUrl('comments', hidden))
+      .set(as(fan))
+      .expect(404);
+  });
+});

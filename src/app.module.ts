@@ -13,9 +13,12 @@ import { CommentsModule } from '@modules/comments/comments.module.js';
 import { FeedModule } from '@modules/feed/feed.module.js';
 import { LikesModule } from '@modules/likes/likes.module.js';
 import { MediaModule } from '@modules/media/media.module.js';
+import { NotificationsModule } from '@modules/notifications/notifications.module.js';
 import { PostsModule } from '@modules/posts/posts.module.js';
 import { ProfilesModule } from '@modules/profiles/profiles.module.js';
+import { SearchModule } from '@modules/search/search.module.js';
 import { SharesModule } from '@modules/shares/shares.module.js';
+import { UsersModule } from '@modules/users/users.module.js';
 import { Module } from '@nestjs/common';
 import type { DynamicModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -53,6 +56,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     StorageModule,
     AuthModule,
     ProfilesModule,
+    UsersModule,
     FollowModule,
     PostsModule,
     MediaModule,
@@ -61,6 +65,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     SharesModule,
     BookmarksModule,
     FeedModule,
+    NotificationsModule,
+    SearchModule,
   ],
   controllers: [AppController],
   providers: [

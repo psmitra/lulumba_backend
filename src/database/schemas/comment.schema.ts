@@ -42,6 +42,10 @@ export class Comment {
   @Prop({ type: Number, default: 0, min: 0 })
   repliesCount: number;
 
+  // Likes on this comment or reply; server-maintained (atomic $inc).
+  @Prop({ type: Number, default: 0, min: 0 })
+  likesCount: number;
+
   // Set when the author edits the body (updatedAt also moves on counters).
   @Prop({ type: Date })
   editedAt?: Date;

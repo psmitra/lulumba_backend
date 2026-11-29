@@ -39,6 +39,20 @@ export class CommentRepository extends BaseCrudRepository<
     return this.updateOneWhere(filter, { $inc: { repliesCount: by } }, options);
   }
 
+  /**
+   * Atomic `likesCount` change; never drops below zero. Resolves to the new
+   * count (the stored one if it was already zero).
+   */
+  async adjustLikes(id: string, by: number): Promise<number> {
+    const filter =
+      by < 0 ? { _id: id, likesCount: { $gte: -by } } : { _id: id };
+    const comment = await this.findOneAndUpdateWhere(filter, {
+      $inc: { likesCount: by },
+    });
+    if (comment) return comment.likesCount;
+    return (await this.findById(id))?.likesCount ?? 0;
+  }
+
   /** Author-only edit of an active comment or reply. */
   updateBody(
     id: string,

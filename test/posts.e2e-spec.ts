@@ -127,6 +127,55 @@ describe('POST /posts', () => {
     await request(t.http).post('/api/v1/posts').send({}).expect(401);
   });
 
+  it('creates text-only posts, which need a caption', async () => {
+    const { token } = await author();
+    const res = await createPost(token, {
+      caption: 'Just words today',
+      visibility: 'public',
+    }).expect(201);
+    expect(res.body.data).toMatchObject({
+      caption: 'Just words today',
+      attachments: [],
+    });
+
+    // Attachments may also be sent as [].
+    await createPost(token, {
+      caption: 'Also words',
+      visibility: 'public',
+      attachments: [],
+    }).expect(201);
+    // Nothing at all, or only whitespace, is not a post.
+    await createPost(token, { visibility: 'public' }).expect(400);
+    await createPost(token, { caption: '   ', visibility: 'public' }).expect(
+      400,
+    );
+  });
+
+  it('keeps a caption or an attachment when editing', async () => {
+    const owner = await author();
+    const media = await insertMedia(owner.user.id);
+    const withPhoto = await createPost(owner.token, {
+      caption: 'Photo and words',
+      visibility: 'public',
+      attachments: [{ mediaId: media, sortOrder: 0 }],
+    }).expect(201);
+    const url = `/api/v1/posts/${withPhoto.body.data.id}`;
+
+    // Removing every attachment leaves a text post.
+    const textOnly = await request(t.http)
+      .patch(url)
+      .set(as(owner.token))
+      .send({ attachments: [] })
+      .expect(200);
+    expect(textOnly.body.data.attachments).toEqual([]);
+    // ...but then the caption can't be cleared too.
+    await request(t.http)
+      .patch(url)
+      .set(as(owner.token))
+      .send({ caption: '' })
+      .expect(400);
+  });
+
   it('returns the same post when retried with an idempotency key', async () => {
     const { user, token } = await author();
     const mediaId = await insertMedia(user.id);

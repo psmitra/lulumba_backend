@@ -1,5 +1,6 @@
 export * from './block.schema.js';
 export * from './bookmark.schema.js';
+export * from './comment-like.schema.js';
 export * from './comment.schema.js';
 export * from './feed-snapshot.schema.js';
 export * from './follow.schema.js';

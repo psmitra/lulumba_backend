@@ -106,6 +106,24 @@ export class FeedService {
     );
   }
 
+  /**
+   * Only people you follow (not you), newest first: the Subscriptions page.
+   * Chronological, so it never looks empty just because ranking or
+   * discovery pushed followed posts down.
+   */
+  async following(
+    userId: string,
+    query: LatestFeedQueryDto,
+  ): Promise<FeedPage> {
+    return this.chronological(
+      userId,
+      query,
+      query.type ? MEDIA_TYPE_FOR_FILTER[query.type] : undefined,
+      false,
+      (viewer) => [...viewer.following],
+    );
+  }
+
   /** Videos / Pictures / Scripts: posts with a ready attachment of `type`. */
   section(
     userId: string,
@@ -213,11 +231,13 @@ export class FeedService {
     );
   }
 
+  /** `onlyAuthors`: restrict to these authors (e.g. the people followed). */
   private async chronological(
     userId: string,
     query: CursorQueryDto,
     mediaType?: MediaType,
     requireReadyMedia = false,
+    onlyAuthors?: (viewer: Viewer) => string[],
   ): Promise<FeedPage> {
     const after = parseCursorQuery(query.cursor);
     const viewer = await this.viewer(userId);
@@ -226,6 +246,16 @@ export class FeedService {
       this.visibleTo(viewer),
     ];
     if (mediaType) filters.push({ mediaTypes: mediaType });
+    if (onlyAuthors) {
+      const authors = onlyAuthors(viewer);
+      if (authors.length === 0) {
+        return {
+          items: [],
+          meta: { limit: query.limit, nextCursor: null, hasMore: false },
+        };
+      }
+      filters.push({ authorId: { $in: authors } });
+    }
 
     const page = await this.posts.findCursorPage(
       { $and: filters },

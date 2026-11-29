@@ -3,10 +3,14 @@ import type { PostEntity } from '@app-types/post.types.js';
 import type { CursorQueryDto } from '@common/dto/cursor-query.dto.js';
 import type { CursorMeta } from '@common/response/response.interface.js';
 import { cursorMeta, parseCursorQuery } from '@common/utils/cursor.util.js';
+import { DuplicateKeyError } from '@common/exceptions/duplicate-key.error.js';
 import { BlockRepository } from '@database/repositories/block.repository.js';
+import { CommentLikeRepository } from '@database/repositories/comment-like.repository.js';
 import { CommentRepository } from '@database/repositories/comment.repository.js';
+import type { LikeStateDto } from '@modules/likes/dto/like-response.dto.js';
 import { PostRepository } from '@database/repositories/post.repository.js';
 import type { Comment } from '@database/schemas/comment.schema.js';
+import { NotificationsService } from '@modules/notifications/service/notifications.service.js';
 import { PostsService } from '@modules/posts/service/posts.service.js';
 import { ProfileSummaryDto } from '@modules/profiles/dto/profile-summary.dto.js';
 import { ProfilesService } from '@modules/profiles/service/profiles.service.js';
@@ -40,10 +44,12 @@ type Page<T> = { items: T[]; meta: CursorMeta };
 export class CommentsService {
   constructor(
     private readonly comments: CommentRepository,
+    private readonly commentLikes: CommentLikeRepository,
     private readonly posts: PostRepository,
     private readonly blocks: BlockRepository,
     private readonly postsService: PostsService,
     private readonly profiles: ProfilesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ---- Comments ---------------------------------------------------------
@@ -52,6 +58,7 @@ export class CommentsService {
     postId: string,
     authorId: string,
     body: string,
+    mentions?: string[],
   ): Promise<CommentResponseDto> {
     const post = await this.visiblePost(postId, authorId);
     const comment = await this.comments.create({
@@ -61,6 +68,15 @@ export class CommentsService {
       body,
     });
     await this.posts.adjustCounter(post.id, 'commentsCount', 1);
+    await this.notifications.commented(authorId, post, comment);
+    await this.notifications.mentioned(
+      authorId,
+      mentions,
+      { postId: post.id, commentId: comment.id, text: body },
+      (userId) => this.postsService.canView(post, userId),
+      // The post's author already gets a "commented" notification.
+      [post.authorId],
+    );
     return this.presentOneComment(comment, authorId);
   }
 
@@ -115,6 +131,7 @@ export class CommentsService {
         'commentsCount',
         -1,
       );
+      await this.notifications.removeForComment(commentId);
     }
   }
 
@@ -124,6 +141,7 @@ export class CommentsService {
     commentId: string,
     authorId: string,
     body: string,
+    mentions?: string[],
   ): Promise<ReplyResponseDto> {
     const parent = await this.comments.findActiveById(commentId);
     if (!parent) {
@@ -149,6 +167,20 @@ export class CommentsService {
       this.comments.incrementReplies(parent.id, 1),
       this.posts.adjustCounter(post.id, 'commentsCount', 1),
     ]);
+    await this.notifications.replied(authorId, parent, reply);
+    await this.notifications.mentioned(
+      authorId,
+      mentions,
+      {
+        postId: post.id,
+        commentId: parent.id,
+        replyId: reply.id,
+        text: body,
+      },
+      (userId) => this.postsService.canView(post, userId),
+      // The comment's author already gets a "replied" notification.
+      [parent.authorId],
+    );
     return this.presentOneReply(reply, authorId);
   }
 
@@ -206,11 +238,91 @@ export class CommentsService {
       await Promise.all([
         this.comments.incrementReplies(reply.parentId!.toString(), -1),
         this.posts.adjustCounter(reply.postId.toString(), 'commentsCount', -1),
+        this.notifications.removeForReply(replyId),
       ]);
     }
   }
 
+  // ---- Likes on comments and replies -----------------------------------
+
+  /**
+   * Idempotent: the unique (commentId, userId) index allows one like, and
+   * the counter only moves when a like was actually created. Needs the
+   * post to be visible and no block with the comment's author.
+   */
+  async likeItem(
+    id: string,
+    userId: string,
+    kind: 'comment' | 'reply',
+  ): Promise<LikeStateDto> {
+    const item = await this.activeItem(id, kind);
+    await this.visiblePost(item.postId.toString(), userId);
+    if (await this.blocks.isBlockedEitherWay(userId, item.authorId)) {
+      throw new ForbiddenException(`You cannot like this ${kind}`);
+    }
+    try {
+      await this.commentLikes.create({
+        commentId: new Types.ObjectId(item.id),
+        userId,
+      });
+    } catch (error) {
+      if (error instanceof DuplicateKeyError) {
+        return { liked: true, likesCount: item.likesCount };
+      }
+      throw error;
+    }
+    const likesCount = await this.comments.adjustLikes(item.id, 1);
+    await this.notifications.commentLiked(userId, item);
+    return { liked: true, likesCount };
+  }
+
+  /** Idempotent, and works even if the post became hidden to the caller. */
+  async unlikeItem(
+    id: string,
+    userId: string,
+    kind: 'comment' | 'reply',
+  ): Promise<LikeStateDto> {
+    const item = await this.activeItem(id, kind);
+    const removed = await this.commentLikes.deletePair(item.id, userId);
+    return {
+      liked: false,
+      likesCount: removed
+        ? await this.comments.adjustLikes(item.id, -1)
+        : item.likesCount,
+    };
+  }
+
   // ---- Helpers ----------------------------------------------------------
+
+  /** An active comment (or reply); the wrong kind for the route is 404. */
+  private async activeItem(
+    id: string,
+    kind: 'comment' | 'reply',
+  ): Promise<CommentEntity> {
+    const item = await this.comments.findActiveById(id);
+    if (!item || (kind === 'comment') !== (item.parentId === null)) {
+      throw new NotFoundException(
+        `${kind === 'comment' ? 'Comment' : 'Reply'} not found`,
+      );
+    }
+    return item;
+  }
+
+  /** Ids of `items` the caller has liked (none when signed out). */
+  private async likedBy(
+    items: CommentEntity[],
+    callerId?: string,
+  ): Promise<Set<string>> {
+    if (!callerId || items.length === 0) {
+      return new Set();
+    }
+    return new Set(
+      await this.commentLikes.findLikedIds(
+        callerId,
+        items.map((item) => item.id),
+      ),
+    );
+  }
 
   /** Posts the caller can't see (or blocked authors) behave as missing. */
   private async visiblePost(
@@ -258,7 +370,10 @@ export class CommentsService {
     comments: CommentEntity[],
     callerId?: string,
   ): Promise<CommentResponseDto[]> {
-    const authors = await this.authorsOf(comments);
+    const [authors, liked] = await Promise.all([
+      this.authorsOf(comments),
+      this.likedBy(comments, callerId),
+    ]);
     const result: CommentResponseDto[] = [];
     for (const comment of comments) {
       const isDeleted = !!comment.deletedAt;
@@ -271,6 +386,9 @@ export class CommentsService {
           isDeleted || !author ? null : ProfileSummaryDto.fromEntity(author),
         body: isDeleted ? null : comment.body,
         repliesCount: comment.repliesCount,
+        // A "[deleted]" marker shows no likes.
+        likesCount: isDeleted ? 0 : (comment.likesCount ?? 0),
+        isLiked: !isDeleted && liked.has(comment.id),
         isDeleted,
         isEdited: !isDeleted && !!comment.editedAt,
         isMine: !isDeleted && comment.authorId === callerId,
@@ -284,7 +402,10 @@ export class CommentsService {
     replies: CommentEntity[],
     callerId?: string,
   ): Promise<ReplyResponseDto[]> {
-    const authors = await this.authorsOf(replies);
+    const [authors, liked] = await Promise.all([
+      this.authorsOf(replies),
+      this.likedBy(replies, callerId),
+    ]);
     const result: ReplyResponseDto[] = [];
     for (const reply of replies) {
       const author = authors.get(reply.authorId);
@@ -295,6 +416,8 @@ export class CommentsService {
         postId: reply.postId.toString(),
         user: ProfileSummaryDto.fromEntity(author),
         body: reply.body,
+        likesCount: reply.likesCount ?? 0,
+        isLiked: liked.has(reply.id),
         isEdited: !!reply.editedAt,
         isMine: reply.authorId === callerId,
         createdAt: reply.createdAt,

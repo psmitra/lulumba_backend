@@ -1,5 +1,6 @@
 import { DatabaseModule } from '@database/database.module.js';
 import { PostsModule } from '@modules/posts/posts.module.js';
+import { NotificationsModule } from '@modules/notifications/notifications.module.js';
 import { ProfilesModule } from '@modules/profiles/profiles.module.js';
 import { Module } from '@nestjs/common';
 import {
@@ -10,7 +11,7 @@ import {
 import { CommentsService } from './service/comments.service.js';
 
 @Module({
-  imports: [DatabaseModule, PostsModule, ProfilesModule],
+  imports: [DatabaseModule, PostsModule, ProfilesModule, NotificationsModule],
   controllers: [PostCommentsController, CommentsController, RepliesController],
   providers: [CommentsService],
 })

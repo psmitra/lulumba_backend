@@ -8,6 +8,7 @@ import { FollowRepository } from '@database/repositories/follow.repository.js';
 import { LikeRepository } from '@database/repositories/like.repository.js';
 import { PostRepository } from '@database/repositories/post.repository.js';
 import type { Like } from '@database/schemas/like.schema.js';
+import { NotificationsService } from '@modules/notifications/service/notifications.service.js';
 import { PostsService } from '@modules/posts/service/posts.service.js';
 import { ProfileSummaryDto } from '@modules/profiles/dto/profile-summary.dto.js';
 import { ProfilesService } from '@modules/profiles/service/profiles.service.js';
@@ -24,6 +25,7 @@ export class LikesService {
     private readonly follows: FollowRepository,
     private readonly postsService: PostsService,
     private readonly profiles: ProfilesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -41,6 +43,7 @@ export class LikesService {
       throw error;
     }
     const likesCount = await this.posts.adjustCounter(post.id, 'likesCount', 1);
+    await this.notifications.postLiked(userId, post);
     return { liked: true, likesCount: likesCount ?? post.likesCount + 1 };
   }
 

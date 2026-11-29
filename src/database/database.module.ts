@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { BlockRepository } from './repositories/block.repository.js';
 import { BookmarkRepository } from './repositories/bookmark.repository.js';
+import { CommentLikeRepository } from './repositories/comment-like.repository.js';
 import { CommentRepository } from './repositories/comment.repository.js';
 import { FeedSnapshotRepository } from './repositories/feed-snapshot.repository.js';
 import { FollowRepository } from './repositories/follow.repository.js';
@@ -15,6 +16,10 @@ import { ShareRepository } from './repositories/share.repository.js';
 import { VideoProcessingJobRepository } from './repositories/video-processing-job.repository.js';
 import { Block, BlockSchema } from './schemas/block.schema.js';
 import { Bookmark, BookmarkSchema } from './schemas/bookmark.schema.js';
+import {
+  CommentLike,
+  CommentLikeSchema,
+} from './schemas/comment-like.schema.js';
 import { Comment, CommentSchema } from './schemas/comment.schema.js';
 import {
   FeedSnapshot,
@@ -39,6 +44,7 @@ import {
 const repositories = [
   BlockRepository,
   BookmarkRepository,
+  CommentLikeRepository,
   CommentRepository,
   FeedSnapshotRepository,
   FollowRepository,
@@ -62,6 +68,7 @@ const repositories = [
       { name: Block.name, schema: BlockSchema },
       { name: Bookmark.name, schema: BookmarkSchema },
       { name: Comment.name, schema: CommentSchema },
+      { name: CommentLike.name, schema: CommentLikeSchema },
       { name: FeedSnapshot.name, schema: FeedSnapshotSchema },
       { name: Follow.name, schema: FollowSchema },
       { name: Like.name, schema: LikeSchema },

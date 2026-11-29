@@ -39,24 +39,27 @@ export class Post {
   })
   visibility: PostVisibility;
 
+  // Empty for a text-only post, which then needs a caption (the service
+  // checks that a post always has a caption or at least one attachment).
   @Prop({
     type: [PostAttachmentSchema],
-    required: true,
+    default: [],
     validate: {
       validator: (value: PostAttachment[]) =>
-        value.length >= 1 && value.length <= MAX_POST_ATTACHMENTS,
-      message: `A post needs 1-${MAX_POST_ATTACHMENTS} attachments`,
+        value.length <= MAX_POST_ATTACHMENTS,
+      message: `A post can have at most ${MAX_POST_ATTACHMENTS} attachments`,
     },
   })
   attachments: PostAttachment[];
 
   // Distinct attachment media types, kept in sync by the service whenever
   // attachments change. Drives the photo/video/document filters and works
-  // whether or not a post may mix media types.
+  // whether or not a post may mix media types. Empty for text-only posts,
+  // so they appear in the home and latest feeds but in no media section.
   @Prop({
     type: [String],
     enum: Object.values(MediaType),
-    required: true,
+    default: [],
   })
   mediaTypes: MediaType[];
 

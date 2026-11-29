@@ -24,13 +24,22 @@ export class Notification {
   })
   type: NotificationType;
 
-  // Set for like, comment and reply notifications.
+  // Set for every notification about a post (all but new_follower).
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Post', immutable: true })
   postId?: Types.ObjectId;
 
-  // Set for comment and reply notifications.
+  // The comment involved; for a reply, its top-level comment.
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Comment', immutable: true })
   commentId?: Types.ObjectId;
+
+  // Set when the notification is about a reply (comment_reply, a like or
+  // mention on a reply).
+  @Prop({ type: SchemaTypes.ObjectId, ref: 'Comment', immutable: true })
+  replyId?: Types.ObjectId;
+
+  // A short quote (comment, reply or caption), so the list needs no joins.
+  @Prop({ type: String, immutable: true, maxlength: 140 })
+  text?: string;
 
   @Prop({ type: Boolean, default: false })
   isRead: boolean;
@@ -54,6 +63,10 @@ export const NotificationSchema = SchemaFactory.createForClass(Notification);
 NotificationSchema.index({ recipientId: 1, createdAt: -1, _id: -1 });
 // Unread count, unread-only list and mark-all-as-read.
 NotificationSchema.index({ recipientId: 1, isRead: 1, createdAt: -1 });
+// Removing a deleted post's or comment's notifications.
+NotificationSchema.index({ postId: 1 });
+NotificationSchema.index({ commentId: 1 });
+NotificationSchema.index({ replyId: 1 });
 NotificationSchema.index(
   { recipientId: 1, dedupeKey: 1 },
   {

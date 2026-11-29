@@ -65,6 +65,22 @@ export class FeedController {
     return page(await this.feed.latest(auth.externalUserId, query));
   }
 
+  @Get('following')
+  @ApiOperation({
+    summary: 'Following: only people you follow, newest first',
+    description:
+      'Posts from people you follow (not your own, no discovery), ' +
+      'including their followers-only posts. Chronological, like `latest`; ' +
+      'filter with `?type=`.',
+  })
+  @ApiCursorPaginatedResponse(PostResponseDto)
+  async following(
+    @CurrentAuth() auth: AuthContext,
+    @Query() query: LatestFeedQueryDto,
+  ): Promise<ApiCursorResponse<PostResponseDto>> {
+    return page(await this.feed.following(auth.externalUserId, query));
+  }
+
   @Get('recommended')
   @ApiOperation({
     summary: "Recommended: popular posts from people you don't follow",

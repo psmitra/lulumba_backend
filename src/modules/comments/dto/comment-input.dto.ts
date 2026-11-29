@@ -1,5 +1,6 @@
 import { CursorQueryDto } from '@common/dto/cursor-query.dto.js';
 import { Trim } from '@common/decorators/transform.decorators.js';
+import { MentionsProperty } from '@modules/notifications/dto/mentions.decorator.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsOptional, IsString, Length } from 'class-validator';
 
@@ -12,6 +13,12 @@ export class CommentBodyDto {
   @IsString()
   @Length(1, MAX_COMMENT_LENGTH)
   body: string;
+}
+
+/** A new comment or reply: its body, and who it @mentions. */
+export class CreateCommentDto extends CommentBodyDto {
+  @MentionsProperty()
+  mentions?: string[];
 }
 
 export enum CommentSort {

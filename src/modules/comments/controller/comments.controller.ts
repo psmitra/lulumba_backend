@@ -28,11 +28,14 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
+import { LikeStateDto } from '@modules/likes/dto/like-response.dto.js';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import {
   CommentBodyDto,
+  CreateCommentDto,
   ListCommentsQueryDto,
 } from '../dto/comment-input.dto.js';
 import {
@@ -64,10 +67,15 @@ export class PostCommentsController {
   async create(
     @CurrentAuth() auth: AuthContext,
     @Param('postId', ParseObjectIdPipe) postId: string,
-    @Body() { body }: CommentBodyDto,
+    @Body() { body, mentions }: CreateCommentDto,
   ): Promise<ApiResponse<CommentResponseDto>> {
     return successResponse(
-      await this.comments.createComment(postId, auth.externalUserId, body),
+      await this.comments.createComment(
+        postId,
+        auth.externalUserId,
+        body,
+        mentions,
+      ),
       'Comment added',
     );
   }
@@ -139,6 +147,37 @@ export class CommentsController {
     return successResponse(DELETED, 'Comment deleted');
   }
 
+  @Put('like')
+  @ApiOperation({
+    summary: 'Like a comment (idempotent)',
+    description: 'Liking twice keeps one like and the same count.',
+  })
+  @ApiSuccessResponse(LikeStateDto)
+  @ApiErrorResponses(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)
+  async like(
+    @CurrentAuth() auth: AuthContext,
+    @Param('commentId', ParseObjectIdPipe) commentId: string,
+  ): Promise<ApiResponse<LikeStateDto>> {
+    return successResponse(
+      await this.comments.likeItem(commentId, auth.externalUserId, 'comment'),
+      'Liked',
+    );
+  }
+
+  @Delete('like')
+  @ApiOperation({ summary: 'Remove your like from a comment (idempotent)' })
+  @ApiSuccessResponse(LikeStateDto)
+  @ApiErrorResponses(HttpStatus.UNAUTHORIZED)
+  async unlike(
+    @CurrentAuth() auth: AuthContext,
+    @Param('commentId', ParseObjectIdPipe) commentId: string,
+  ): Promise<ApiResponse<LikeStateDto>> {
+    return successResponse(
+      await this.comments.unlikeItem(commentId, auth.externalUserId, 'comment'),
+      'Like removed',
+    );
+  }
+
   @Post('replies')
   @ApiOperation({ summary: 'Reply to a comment (one level deep)' })
   @ApiSuccessResponse(ReplyResponseDto, { status: HttpStatus.CREATED })
@@ -146,10 +185,15 @@ export class CommentsController {
   async reply(
     @CurrentAuth() auth: AuthContext,
     @Param('commentId', ParseObjectIdPipe) commentId: string,
-    @Body() { body }: CommentBodyDto,
+    @Body() { body, mentions }: CreateCommentDto,
   ): Promise<ApiResponse<ReplyResponseDto>> {
     return successResponse(
-      await this.comments.createReply(commentId, auth.externalUserId, body),
+      await this.comments.createReply(
+        commentId,
+        auth.externalUserId,
+        body,
+        mentions,
+      ),
       'Reply added',
     );
   }
@@ -209,5 +253,34 @@ export class RepliesController {
   ): Promise<ApiResponse<DeleteCommentResponseDto>> {
     await this.comments.deleteReply(replyId, auth.externalUserId);
     return successResponse(DELETED, 'Reply deleted');
+  }
+
+  @Put('like')
+  @ApiOperation({
+    summary: 'Like a reply (idempotent)',
+    description: 'Liking twice keeps one like and the same count.',
+  })
+  @ApiSuccessResponse(LikeStateDto)
+  async like(
+    @CurrentAuth() auth: AuthContext,
+    @Param('replyId', ParseObjectIdPipe) replyId: string,
+  ): Promise<ApiResponse<LikeStateDto>> {
+    return successResponse(
+      await this.comments.likeItem(replyId, auth.externalUserId, 'reply'),
+      'Liked',
+    );
+  }
+
+  @Delete('like')
+  @ApiOperation({ summary: 'Remove your like from a reply (idempotent)' })
+  @ApiSuccessResponse(LikeStateDto)
+  async unlike(
+    @CurrentAuth() auth: AuthContext,
+    @Param('replyId', ParseObjectIdPipe) replyId: string,
+  ): Promise<ApiResponse<LikeStateDto>> {
+    return successResponse(
+      await this.comments.unlikeItem(replyId, auth.externalUserId, 'reply'),
+      'Like removed',
+    );
   }
 }

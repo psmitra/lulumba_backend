@@ -10,6 +10,7 @@ import { FollowRepository } from '@database/repositories/follow.repository.js';
 import { MediaRepository } from '@database/repositories/media.repository.js';
 import { PostRepository } from '@database/repositories/post.repository.js';
 import type { Post, PostAttachment } from '@database/schemas/post.schema.js';
+import { NotificationsService } from '@modules/notifications/service/notifications.service.js';
 import {
   BadRequestException,
   ConflictException,
@@ -45,6 +46,7 @@ export class PostsService {
     private readonly follows: FollowRepository,
     private readonly blocks: BlockRepository,
     private readonly presenter: PostPresenter,
+    private readonly notifications: NotificationsService,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.maxBytes = {
@@ -69,7 +71,11 @@ export class PostsService {
       if (existing) return this.present(existing, authorId);
     }
 
-    const attachments = await this.newAttachments(authorId, input.attachments);
+    const attachments =
+      input.attachments && input.attachments.length > 0
+        ? await this.newAttachments(authorId, input.attachments)
+        : [];
+    assertHasContent(input.caption, attachments);
     let post: PostEntity;
     try {
       post = await this.posts.create({
@@ -80,6 +86,13 @@ export class PostsService {
         mediaTypes: distinctTypes(attachments),
         idempotencyKey: input.idempotencyKey,
       });
+      const created = post;
+      await this.notifications.mentioned(
+        authorId,
+        input.mentions,
+        { postId: created.id, text: created.caption },
+        (userId) => this.canView(created, userId),
+      );
     } catch (error) {
       // A concurrent retry with the same idempotency key won the race.
       const existing =
@@ -119,6 +132,11 @@ export class PostsService {
       changes.attachments = reorderAttachments(post, input.attachments);
       changes.mediaTypes = distinctTypes(changes.attachments);
     }
+    // The post as it will be: it must keep a caption or an attachment.
+    assertHasContent(
+      input.caption ?? post.caption,
+      changes.attachments ?? post.attachments,
+    );
 
     const updated = await this.posts.update(postId, changes);
     if (!updated) {
@@ -131,6 +149,7 @@ export class PostsService {
   async remove(postId: string, callerId: string): Promise<void> {
     await this.ownPost(postId, callerId);
     await this.posts.softDelete(postId, callerId);
+    await this.notifications.removeForPost(postId);
   }
 
   /** Discovery list (not the personalized home feed), newest first. */
@@ -308,6 +327,18 @@ function reorderAttachments(
     );
   }
   return toAttachments(input, (id) => current.get(id)!.mediaType);
+}
+
+/** A post is never empty: a caption, at least one attachment, or both. */
+function assertHasContent(
+  caption: string | undefined,
+  attachments: PostAttachment[],
+): void {
+  if (!caption?.trim() && attachments.length === 0) {
+    throw new BadRequestException(
+      'A post needs a caption or at least one attachment',
+    );
+  }
 }
 
 function assertUnique(input: AttachmentInputDto[]): void {

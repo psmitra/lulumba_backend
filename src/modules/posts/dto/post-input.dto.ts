@@ -1,11 +1,11 @@
 import { PostVisibility } from '@app-types/post.types.js';
 import { Trim } from '@common/decorators/transform.decorators.js';
 import { MAX_POST_ATTACHMENTS } from '@database/schemas/post.schema.js';
+import { MentionsProperty } from '@modules/notifications/dto/mentions.decorator.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   IsArray,
   IsEnum,
   IsInt,
@@ -46,18 +46,22 @@ export class CreatePostDto {
   @IsEnum(PostVisibility)
   visibility: PostVisibility;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     type: [AttachmentInputDto],
-    minItems: 1,
     maxItems: MAX_POST_ATTACHMENTS,
-    description: 'Your own uploads, in status `ready`',
+    description:
+      'Your own uploads, in status `ready`. Omit or send `[]` for a ' +
+      'text-only post, which then needs a caption.',
   })
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(MAX_POST_ATTACHMENTS)
   @ValidateNested({ each: true })
   @Type(() => AttachmentInputDto)
-  attachments: AttachmentInputDto[];
+  attachments?: AttachmentInputDto[];
+
+  @MentionsProperty()
+  mentions?: string[];
 
   @ApiPropertyOptional({
     minLength: 8,
@@ -93,14 +97,13 @@ export class UpdatePostDto {
 
   @ApiPropertyOptional({
     type: [AttachmentInputDto],
-    minItems: 1,
     description:
       "The new order of the post's existing attachments. Leave one out to " +
-      'remove it; new media cannot be added here.',
+      'remove it; new media cannot be added here. `[]` removes them all, ' +
+      'if the post keeps a caption.',
   })
   @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(MAX_POST_ATTACHMENTS)
   @ValidateNested({ each: true })
   @Type(() => AttachmentInputDto)

@@ -1,6 +1,7 @@
 export * from './base.repository.js';
 export * from './block.repository.js';
 export * from './bookmark.repository.js';
+export * from './comment-like.repository.js';
 export * from './comment.repository.js';
 export * from './feed-snapshot.repository.js';
 export * from './follow.repository.js';

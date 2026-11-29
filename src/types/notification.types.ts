@@ -7,6 +7,8 @@ export enum NotificationType {
   PostLike = 'post_like',
   PostComment = 'post_comment',
   CommentReply = 'comment_reply',
+  CommentLike = 'comment_like',
+  Mention = 'mention',
 }
 
 export type NotificationDocument = HydratedDocument<Notification>;

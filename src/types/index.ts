@@ -1,5 +1,6 @@
 export * from './block.types.js';
 export * from './bookmark.types.js';
+export * from './comment-like.types.js';
 export * from './comment.types.js';
 export * from './feed-snapshot.types.js';
 export * from './follow.types.js';
