@@ -39,7 +39,7 @@ async function signInFrom(returnTo?: string) {
   return request(t.http)
     .get('/api/v1/auth/callback')
     .query({ code, state: location.searchParams.get('state') })
-    .set('Cookie', pair(cookieFrom(login, 'lulumba_oauth')!))
+    .set('Cookie', pair(cookieFrom(login, 'lumumba_oauth')!))
     .expect(302);
 }
 
@@ -49,7 +49,7 @@ describe('origins outside production', () => {
     expect(callback.headers.location).toBe(`${LOCAL}/feed?tab=videos`);
 
     // Cross-site cookie, still HttpOnly and Secure.
-    const refreshCookie = cookieFrom(callback, 'lulumba_rt')!;
+    const refreshCookie = cookieFrom(callback, 'lumumba_rt')!;
     expect(refreshCookie).toMatch(/SameSite=None/);
     expect(refreshCookie).toMatch(/Secure/);
     expect(refreshCookie).toMatch(/HttpOnly/);
@@ -71,7 +71,7 @@ describe('origins outside production', () => {
     const callback = await request(t.http)
       .get('/api/v1/auth/callback')
       .query({ error: 'access_denied', state: 'x' })
-      .set('Cookie', pair(cookieFrom(login, 'lulumba_oauth')!))
+      .set('Cookie', pair(cookieFrom(login, 'lumumba_oauth')!))
       .expect(302);
     expect(callback.headers.location).toBe(
       `${LOCAL}/?auth_error=access_denied`,
@@ -109,7 +109,7 @@ describe('origins outside production', () => {
   });
 
   it('still needs an Origin and the CSRF header on /auth/refresh', async () => {
-    const cookie = pair(cookieFrom(await signInFrom(LOCAL), 'lulumba_rt')!);
+    const cookie = pair(cookieFrom(await signInFrom(LOCAL), 'lumumba_rt')!);
     await request(t.http)
       .post('/api/v1/auth/refresh')
       .set('x-csrf-protection', '1')

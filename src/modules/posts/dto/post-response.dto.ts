@@ -24,7 +24,7 @@ export class AttachmentResponseDto {
     nullable: true,
     format: 'uri',
     description:
-      'Videos: the copy with the Lulumba logo and the creator @username, ' +
+      'Videos: the copy with the Lumumba logo and the creator @username, ' +
       'for "Download with watermark". Null while it is still being made ' +
       '(then use GET/POST /media/{mediaId}/watermark) and for other types.',
   })

@@ -142,12 +142,12 @@ export async function startTestApp(
     const callback = await request(http)
       .get('/api/v1/auth/callback')
       .query({ code, state: location.searchParams.get('state') })
-      .set('Cookie', cookiePair(login, 'lulumba_oauth'))
+      .set('Cookie', cookiePair(login, 'lumumba_oauth'))
       .expect(302);
     const refreshed = await request(http)
       .post('/api/v1/auth/refresh')
       .set(CSRF)
-      .set('Cookie', cookiePair(callback, 'lulumba_rt'))
+      .set('Cookie', cookiePair(callback, 'lumumba_rt'))
       .expect(200);
     return refreshed.body.data.accessToken as string;
   };

@@ -74,7 +74,7 @@ const server = new FtpSrv({
   pasv_min: 50000,
   pasv_max: 50100,
   anonymous: false,
-  greeting: 'Lulumba dev FTP server',
+  greeting: 'Lumumba dev FTP server',
   log: logger,
 });
 

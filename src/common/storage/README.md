@@ -1,6 +1,6 @@
 # Storage (core)
 
-One `StorageService` for every file Lulumba stores: avatars, post media,
+One `StorageService` for every file Lumumba stores: avatars, post media,
 stories, message attachments and thumbnails. The backend is picked by
 `STORAGE_DRIVER`. Business code never knows which one it is.
 

@@ -32,7 +32,7 @@ describe('DEV_SHOW_TOKENS', () => {
     const res = await request(t.http)
       .get('/api/v1/auth/callback')
       .query({ code, state: location.searchParams.get('state') })
-      .set('Cookie', cookiePair(login, 'lulumba_oauth'))
+      .set('Cookie', cookiePair(login, 'lumumba_oauth'))
       .expect(200);
 
     expect(res.headers['cache-control']).toContain('no-store');
@@ -43,8 +43,8 @@ describe('DEV_SHOW_TOKENS', () => {
       profile: { externalUserId: String(user.id), displayName: 'Ama Mensah' },
     });
     // The browser cookie is still set, as without the flag.
-    expect(cookiePair(res, 'lulumba_rt')).toBe(
-      `lulumba_rt=${res.body.refreshToken}`,
+    expect(cookiePair(res, 'lumumba_rt')).toBe(
+      `lumumba_rt=${res.body.refreshToken}`,
     );
 
     await request(t.http)
@@ -54,7 +54,7 @@ describe('DEV_SHOW_TOKENS', () => {
     await request(t.http)
       .post('/api/v1/auth/refresh')
       .set({ Origin: FRONTEND_URL, 'x-csrf-protection': '1' })
-      .set('Cookie', `lulumba_rt=${res.body.refreshToken}`)
+      .set('Cookie', `lumumba_rt=${res.body.refreshToken}`)
       .expect(200);
   });
 

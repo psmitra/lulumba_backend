@@ -13,7 +13,7 @@ export class CreateShareDto {
   @ApiProperty({
     enum: ShareType,
     description:
-      '`internal`: send to a Lulumba user. `copy_link` / `external`: the ' +
+      '`internal`: send to a Lumumba user. `copy_link` / `external`: the ' +
       'app copied the link or opened the device share sheet.',
   })
   @IsEnum(ShareType)
@@ -35,7 +35,7 @@ export class ShareResponseDto {
   shareId: string;
 
   @ApiProperty({
-    example: 'https://lulumba.app/posts/665f1c2e8b3a4d0012ab34ce',
+    example: 'https://lumumba.app/posts/665f1c2e8b3a4d0012ab34ce',
   })
   shareUrl: string;
 
@@ -48,7 +48,7 @@ export class ShareResponseDto {
 
 export class ShareLinkResponseDto {
   @ApiProperty({
-    example: 'https://lulumba.app/posts/665f1c2e8b3a4d0012ab34ce',
+    example: 'https://lumumba.app/posts/665f1c2e8b3a4d0012ab34ce',
   })
   shareUrl: string;
 

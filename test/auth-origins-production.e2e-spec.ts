@@ -41,7 +41,7 @@ async function signIn(returnTo?: string) {
     .get('/api/v1/auth/callback')
     .set(HTTPS)
     .query({ code, state: location.searchParams.get('state') })
-    .set('Cookie', pair(cookieFrom(login, 'lulumba_oauth')!))
+    .set('Cookie', pair(cookieFrom(login, 'lumumba_oauth')!))
     .expect(302);
 }
 
@@ -49,7 +49,7 @@ describe('origins in production', () => {
   it('keeps the refresh cookie SameSite=Strict', async () => {
     const callback = await signIn();
     expect(callback.headers.location).toBe(`${FRONTEND_URL}/`);
-    expect(cookieFrom(callback, 'lulumba_rt')).toMatch(/SameSite=Strict/);
+    expect(cookieFrom(callback, 'lumumba_rt')).toMatch(/SameSite=Strict/);
   });
 
   it('allows CORS only from FRONTEND_URL', async () => {
@@ -69,7 +69,7 @@ describe('origins in production', () => {
   });
 
   it('refreshes only from FRONTEND_URL', async () => {
-    const cookie = pair(cookieFrom(await signIn(), 'lulumba_rt')!);
+    const cookie = pair(cookieFrom(await signIn(), 'lumumba_rt')!);
     await request(t.http)
       .post('/api/v1/auth/refresh')
       .set(HTTPS)

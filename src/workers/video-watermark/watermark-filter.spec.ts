@@ -13,7 +13,7 @@ import {
 const base: WatermarkLayoutInput = {
   width: 1920,
   height: 1080,
-  title: 'Lulumba',
+  title: 'Lumumba',
   handle: '@studiogreen',
   inputFile: 'input.mp4',
   outputFile: 'output.mp4',
@@ -120,7 +120,7 @@ describe.skipIf(!hasFfmpeg)('with FFmpeg', () => {
       ],
       { cwd: dir },
     );
-    await writeFile(join(dir, 'title.txt'), 'Lulumba');
+    await writeFile(join(dir, 'title.txt'), 'Lumumba');
     await writeFile(join(dir, 'handle.txt'), '@studiogreen');
   }, 60_000);
 

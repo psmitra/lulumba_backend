@@ -11,7 +11,7 @@ export const CSRF_HEADER = 'x-csrf-protection';
 
 /** GhanaWorks refresh token. HttpOnly; React never sees it. */
 export const REFRESH_COOKIE = {
-  name: 'lulumba_rt',
+  name: 'lumumba_rt',
   path: `${API_BASE_PATH}/auth`,
   sameSite: 'strict',
   maxAgeMs: 30 * 24 * 60 * 60 * 1000,
@@ -22,7 +22,7 @@ export const REFRESH_COOKIE = {
  * SameSite=Lax: the callback is a top-level redirect from GhanaWorks.
  */
 export const OAUTH_COOKIE = {
-  name: 'lulumba_oauth',
+  name: 'lumumba_oauth',
   path: `${API_BASE_PATH}/auth/callback`,
   sameSite: 'lax',
   maxAgeMs: 10 * 60 * 1000,

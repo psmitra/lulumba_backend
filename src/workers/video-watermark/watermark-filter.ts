@@ -3,7 +3,7 @@
  * then the app name with the creator's @username under it, in the
  * bottom-right corner:
  *
- *        ┌────┐ Lulumba
+ *        ┌────┐ Lumumba
  *        │logo│ @studiogreen
  *        └────┘
  *

@@ -113,7 +113,7 @@ async function startLogin(user: GhanaWorksUser) {
     location,
     code,
     state: location.searchParams.get('state')!,
-    oauthCookie: cookieFrom(res, 'lulumba_oauth')!,
+    oauthCookie: cookieFrom(res, 'lumumba_oauth')!,
   };
 }
 
@@ -127,11 +127,11 @@ async function signIn(user: GhanaWorksUser) {
     .expect(302);
   expect(callback.headers.location).toBe(`${FRONTEND_URL}/`);
 
-  const refreshed = await refresh(pair(cookieFrom(callback, 'lulumba_rt')!));
+  const refreshed = await refresh(pair(cookieFrom(callback, 'lumumba_rt')!));
   expect(refreshed.status).toBe(200);
   return {
     accessToken: refreshed.body.data.accessToken as string,
-    cookie: pair(cookieFrom(refreshed, 'lulumba_rt')!),
+    cookie: pair(cookieFrom(refreshed, 'lumumba_rt')!),
   };
 }
 
@@ -178,7 +178,7 @@ describe('sign in with GhanaWorks', () => {
       .set('Cookie', pair(oauthCookie))
       .expect(302);
     expect(callback.headers.location).toBe(`${FRONTEND_URL}/`);
-    const refreshCookie = cookieFrom(callback, 'lulumba_rt')!;
+    const refreshCookie = cookieFrom(callback, 'lumumba_rt')!;
     expect(refreshCookie).toMatch(/HttpOnly/);
     expect(refreshCookie).toMatch(/Secure/);
     // APP_ENV=test is not production: cross-site (see auth-origins specs).
@@ -234,7 +234,7 @@ describe('sign in with GhanaWorks', () => {
     expect(wrongState.headers.location).toBe(
       `${FRONTEND_URL}/?auth_error=login_failed`,
     );
-    expect(cookieFrom(wrongState, 'lulumba_rt')).toBeUndefined();
+    expect(cookieFrom(wrongState, 'lumumba_rt')).toBeUndefined();
 
     const noCookie = await request(http)
       .get('/api/v1/auth/callback')
@@ -275,7 +275,7 @@ describe('sign in with GhanaWorks', () => {
         error: 'access_denied',
         state: location.searchParams.get('state'),
       })
-      .set('Cookie', pair(cookieFrom(res, 'lulumba_oauth')!))
+      .set('Cookie', pair(cookieFrom(res, 'lumumba_oauth')!))
       .expect(302);
     expect(callback.headers.location).toBe(
       `${FRONTEND_URL}/?auth_error=login_required`,
@@ -302,10 +302,10 @@ describe('sign in with GhanaWorks', () => {
     const callback = await request(http)
       .get('/api/v1/auth/callback')
       .query({ code, state: location.searchParams.get('state') })
-      .set('Cookie', pair(cookieFrom(res, 'lulumba_oauth')!))
+      .set('Cookie', pair(cookieFrom(res, 'lumumba_oauth')!))
       .expect(302);
     expect(callback.headers.location).toBe(`${FRONTEND_URL}/`);
-    expect(cookieFrom(callback, 'lulumba_rt')).toBeDefined();
+    expect(cookieFrom(callback, 'lumumba_rt')).toBeDefined();
   });
 
   it('only lets active normal user accounts sign in', async () => {
@@ -322,7 +322,7 @@ describe('sign in with GhanaWorks', () => {
       expect(callback.headers.location).toBe(
         `${FRONTEND_URL}/?auth_error=account_not_allowed`,
       );
-      expect(cookieFrom(callback, 'lulumba_rt')).toBeUndefined();
+      expect(cookieFrom(callback, 'lumumba_rt')).toBeUndefined();
     }
   });
 
@@ -392,10 +392,10 @@ describe('refresh', () => {
     const { cookie } = await signIn(ghanaWorksUser());
 
     const res = await refresh(cookie).expect(200);
-    expect(pair(cookieFrom(res, 'lulumba_rt')!)).not.toBe(cookie);
+    expect(pair(cookieFrom(res, 'lumumba_rt')!)).not.toBe(cookie);
 
     const reused = await refresh(cookie).expect(401);
-    expect(cookieFrom(reused, 'lulumba_rt')).toMatch(
+    expect(cookieFrom(reused, 'lumumba_rt')).toMatch(
       /Expires=Thu, 01 Jan 1970/,
     );
   });
@@ -422,7 +422,7 @@ describe('refresh', () => {
     for (const status of [429, 503]) {
       ghanaWorks.failNext('/oauth/token', status);
       const res = await refresh(cookie).expect(503);
-      expect(cookieFrom(res, 'lulumba_rt')).toBeUndefined(); // not cleared
+      expect(cookieFrom(res, 'lumumba_rt')).toBeUndefined(); // not cleared
     }
     // The same refresh token still works afterwards.
     await refresh(cookie).expect(200);
@@ -450,7 +450,7 @@ describe('refresh', () => {
     ghanaWorks.rejectUser(user.id);
 
     const res = await refresh(cookie).expect(401);
-    expect(cookieFrom(res, 'lulumba_rt')).toMatch(/Expires=Thu, 01 Jan 1970/);
+    expect(cookieFrom(res, 'lumumba_rt')).toMatch(/Expires=Thu, 01 Jan 1970/);
     // Access tokens issued before stop working too.
     await me(accessToken).expect(401);
   });
@@ -461,7 +461,7 @@ describe('refresh', () => {
     ghanaWorks.changeUser(user.id, { status: 'suspended' });
 
     const res = await refresh(cookie).expect(401);
-    expect(cookieFrom(res, 'lulumba_rt')).toMatch(/Expires=Thu, 01 Jan 1970/);
+    expect(cookieFrom(res, 'lumumba_rt')).toMatch(/Expires=Thu, 01 Jan 1970/);
     await me(accessToken).expect(401);
   });
 
@@ -492,7 +492,7 @@ describe('logout', () => {
       .post('/api/v1/auth/logout')
       .set('Authorization', `Bearer ${accessToken}`)
       .expect(204);
-    expect(cookieFrom(res, 'lulumba_rt')).toMatch(/Expires=Thu, 01 Jan 1970/);
+    expect(cookieFrom(res, 'lumumba_rt')).toMatch(/Expires=Thu, 01 Jan 1970/);
     expect(ghanaWorks.logoutCalls).toContain(String(user.id));
 
     await me(accessToken).expect(401);

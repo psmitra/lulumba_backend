@@ -1,4 +1,4 @@
-# Lulumba API (staging by default). The VPS builds this image on each
+# Lumumba API (staging by default). The VPS builds this image on each
 # deploy; secrets and per-server settings (MONGODB_URI, GHANAWORKS_*, FTP_*,
 # FRONTEND_URL, ...) come from the VPS panel, never from files in the image
 # (.env is excluded by .dockerignore).

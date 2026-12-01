@@ -27,7 +27,7 @@ const DEFAULT_GHANAWORKS_SCOPES =
 export class EnvironmentVariables {
   @IsString()
   @IsNotEmpty()
-  APP_NAME: string = 'Lulumba';
+  APP_NAME: string = 'Lumumba';
 
   @IsEnum(Environment)
   APP_ENV: Environment = Environment.Development;
