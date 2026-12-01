@@ -1,6 +1,7 @@
 import {
   MediaStatus,
   MediaType,
+  MediaVariant,
   type MediaEntity,
 } from '@app-types/media.types.js';
 import type { EnvironmentVariables } from '@common/config/env.validation.js';
@@ -31,8 +32,10 @@ import type {
 import type {
   MediaResponseDto,
   MediaStatusResponseDto,
+  WatermarkResponseDto,
 } from '../dto/media-response.dto.js';
 import { extensionsFor, MEDIA_FOLDER, MEDIA_KIND } from '../media.constants.js';
+import { VideoWatermarkService } from './video-watermark.service.js';
 
 const MB = 1024 * 1024;
 
@@ -53,6 +56,7 @@ export class MediaService {
     private readonly posts: PostRepository,
     private readonly postsService: PostsService,
     private readonly storage: StorageService,
+    private readonly watermarks: VideoWatermarkService,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.quotaBytes = config.get('STORAGE_USER_QUOTA_MB', { infer: true }) * MB;
@@ -124,6 +128,7 @@ export class MediaService {
             ? input.durationSeconds
             : undefined,
       });
+      await this.watermarks.enqueueAfterUpload(media);
       return this.present(media, ownerId);
     } catch (error) {
       await this.storage.discard(stored.key);
@@ -156,6 +161,9 @@ export class MediaService {
       MediaStatus.Ready,
       input.checksum?.toLowerCase(),
     );
+    if (updated) {
+      await this.watermarks.enqueueAfterUpload(updated);
+    }
     // Null when a concurrent complete got there first.
     return this.present(
       updated ?? (await this.ownMedia(mediaId, callerId)),
@@ -175,6 +183,25 @@ export class MediaService {
     return { status: media.status, failureReason: media.failureReason ?? null };
   }
 
+  /** "Download with watermark": status and URL of the video's copy. */
+  async watermark(
+    mediaId: string,
+    callerId: string,
+  ): Promise<WatermarkResponseDto> {
+    return this.watermarks.state(await this.viewableMedia(mediaId, callerId));
+  }
+
+  /** Like `watermark`, but queues the copy when there is none yet. */
+  async requestWatermark(
+    mediaId: string,
+    callerId: string,
+  ): Promise<WatermarkResponseDto> {
+    return this.watermarks.request(
+      await this.viewableMedia(mediaId, callerId),
+      callerId,
+    );
+  }
+
   /** Owner only, and only while no active post shows it. */
   async remove(mediaId: string, callerId: string): Promise<void> {
     const media = await this.ownMedia(mediaId, callerId);
@@ -183,11 +210,24 @@ export class MediaService {
         'This media is used by a post; remove it from the post first',
       );
     }
+    // Generated copies go with their original.
+    const copy = await this.media.findDerivative(
+      media.id,
+      MediaVariant.Watermarked,
+    );
     await this.media.softDelete(mediaId, callerId);
-    // The record is gone either way; a leftover file is only wasted space.
-    await this.storage.discard(media.storageKey);
-    if (media.thumbnailKey) {
-      await this.storage.discard(media.thumbnailKey);
+    if (copy) {
+      await this.media.softDelete(copy.id, copy.ownerId);
+    }
+    // The records are gone either way; a leftover file is only wasted space.
+    for (const key of [
+      media.storageKey,
+      media.thumbnailKey,
+      copy?.storageKey,
+    ]) {
+      if (key) {
+        await this.storage.discard(key);
+      }
     }
   }
 

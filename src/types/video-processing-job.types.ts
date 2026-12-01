@@ -13,6 +13,21 @@ export enum VideoJobStatus {
   Failed = 'failed',
 }
 
+/** What the "Download with watermark" button can show. */
+export enum WatermarkStatus {
+  /** Download it: `downloadUrl` is set. */
+  Ready = 'ready',
+  /** Being made; ask again in a few seconds. */
+  Queued = 'queued',
+  Processing = 'processing',
+  /** Could not be made (e.g. a damaged video). */
+  Failed = 'failed',
+  /** Nobody asked for it yet (videos uploaded before the feature). */
+  None = 'none',
+  /** Watermarking is switched off on this server. */
+  Unavailable = 'unavailable',
+}
+
 export type VideoProcessingJobDocument = HydratedDocument<VideoProcessingJob>;
 
 /** What VideoProcessingJobRepository returns: plain object, `id` as a string. */

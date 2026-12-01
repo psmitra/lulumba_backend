@@ -46,6 +46,7 @@ describe('StorageService', () => {
         size: file.length,
         mimeType,
       })),
+      downloadTo: vi.fn().mockResolvedValue(undefined),
       delete: vi.fn().mockResolvedValue(undefined),
       exists: vi.fn().mockResolvedValue(true),
       getUrl: vi.fn((key: string) => `https://cdn.test/${key}`),
@@ -71,6 +72,7 @@ describe('StorageService', () => {
         PNG,
         result.key,
         'image/png',
+        undefined,
       );
     });
 

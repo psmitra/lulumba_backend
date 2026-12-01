@@ -1,5 +1,6 @@
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -8,7 +9,10 @@ import {
 import type { S3StorageConfig } from '@common/config/storage.config.js';
 import type { StorageProvider } from '../../interfaces/storage-provider.interface.js';
 import { assertValidStorageKey } from '../../storage.errors.js';
-import type { StorageResult } from '../../storage.types.js';
+import type { StorageResult, UploadOptions } from '../../storage.types.js';
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { publicUrl } from '../../storage.url.js';
 
 /** The part of S3Client this provider uses (mockable in tests). */
@@ -39,6 +43,7 @@ export class S3StorageProvider implements StorageProvider {
     file: Buffer,
     key: string,
     mimeType: string,
+    options: UploadOptions = {},
   ): Promise<StorageResult> {
     assertValidStorageKey(key);
     await this.client.send(
@@ -49,6 +54,9 @@ export class S3StorageProvider implements StorageProvider {
         ContentType: mimeType,
         ContentLength: file.length,
         CacheControl: IMMUTABLE,
+        ContentDisposition: options.downloadName
+          ? attachment(options.downloadName)
+          : undefined,
       }),
     );
     return { key, url: this.getUrl(key), size: file.length, mimeType };
@@ -79,6 +87,17 @@ export class S3StorageProvider implements StorageProvider {
     }
   }
 
+  async downloadTo(key: string, filePath: string): Promise<void> {
+    assertValidStorageKey(key);
+    const response = await this.client.send(
+      new GetObjectCommand({ Bucket: this.config.bucket, Key: key }),
+    );
+    if (!(response.Body instanceof Readable)) {
+      throw new Error('S3 returned no readable body');
+    }
+    await pipeline(response.Body, createWriteStream(filePath));
+  }
+
   getUrl(key: string): string | null {
     return publicUrl(this.config.publicBaseUrl, key);
   }
@@ -99,6 +118,18 @@ function defaultS3Client(config: S3StorageConfig): S3Client {
     responseChecksumValidation: 'WHEN_REQUIRED',
     requestHandler: { connectionTimeout: 10_000, requestTimeout: 120_000 },
   });
+}
+
+/**
+ * `attachment` with an ASCII fallback name plus the UTF-8 original
+ * (RFC 6266), so names with accents or quotes survive.
+ */
+function attachment(fileName: string): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  return (
+    `attachment; filename="${ascii}"; ` +
+    `filename*=UTF-8''${encodeURIComponent(fileName)}`
+  );
 }
 
 /** HEAD answers a bare 404 (`NotFound`); other calls `NoSuchKey`. */

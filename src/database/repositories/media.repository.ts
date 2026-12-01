@@ -25,11 +25,32 @@ export class MediaRepository extends BaseCrudRepository<Media, MediaEntity> {
     return this.findOne({ _id: id, ownerId, deletedAt: null });
   }
 
-  /** The ready, owned subset of `ids`, e.g. to validate post attachments. */
+  /**
+   * The ready, owned subset of `ids`, e.g. to validate post attachments.
+   * Generated copies (watermarked) are never attachable.
+   */
   findReadyOwnedByIds(ids: string[], ownerId: string): Promise<MediaEntity[]> {
     return this.findAll({
       _id: { $in: ids.filter(isValidObjectId) },
       ownerId,
+      status: MediaStatus.Ready,
+      variant: { $ne: MediaVariant.Watermarked },
+      deletedAt: null,
+    });
+  }
+
+  /** Ready derivatives of several originals at once, e.g. for a feed page. */
+  findReadyDerivativesOf(
+    sourceMediaIds: string[],
+    variant: MediaVariant,
+  ): Promise<MediaEntity[]> {
+    const ids = sourceMediaIds.filter(isValidObjectId);
+    if (ids.length === 0) {
+      return Promise.resolve([]);
+    }
+    return this.findAll({
+      sourceMediaId: { $in: ids.map((id) => new Types.ObjectId(id)) },
+      variant,
       status: MediaStatus.Ready,
       deletedAt: null,
     });
@@ -66,10 +87,19 @@ export class MediaRepository extends BaseCrudRepository<Media, MediaEntity> {
     return this.findOne({ _id: id, deletedAt: null });
   }
 
-  /** Bytes used by the owner's active uploads, for the storage quota. */
+  /**
+   * Bytes used by the owner's active uploads, for the storage quota.
+   * Copies the server generates (watermarked) don't count.
+   */
   async totalBytesFor(ownerId: string): Promise<number> {
     const [result] = await this.model.aggregate<{ total: number }>([
-      { $match: { ownerId, deletedAt: null } },
+      {
+        $match: {
+          ownerId,
+          variant: { $ne: MediaVariant.Watermarked },
+          deletedAt: null,
+        },
+      },
       { $group: { _id: null, total: { $sum: '$size' } } },
     ]);
     return result?.total ?? 0;

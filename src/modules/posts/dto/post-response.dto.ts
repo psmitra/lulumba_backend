@@ -19,6 +19,17 @@ export class AttachmentResponseDto {
   @ApiProperty({ type: String, nullable: true, format: 'uri' })
   thumbnailUrl: string | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'uri',
+    description:
+      'Videos: the copy with the Lulumba logo and the creator @username, ' +
+      'for "Download with watermark". Null while it is still being made ' +
+      '(then use GET/POST /media/{mediaId}/watermark) and for other types.',
+  })
+  watermarkedUrl: string | null;
+
   @ApiProperty({ example: 'image/webp' })
   mimeType: string;
 

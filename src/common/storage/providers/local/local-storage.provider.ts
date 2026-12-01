@@ -1,6 +1,6 @@
 import type { LocalStorageConfig } from '@common/config/storage.config.js';
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import type { StorageProvider } from '../../interfaces/storage-provider.interface.js';
 import { assertValidStorageKey } from '../../storage.errors.js';
@@ -56,6 +56,10 @@ export class LocalStorageProvider implements StorageProvider {
       if (isNotFound(error)) return false;
       throw error;
     }
+  }
+
+  async downloadTo(key: string, filePath: string): Promise<void> {
+    await copyFile(this.filePath(key), filePath);
   }
 
   getUrl(key: string): string | null {

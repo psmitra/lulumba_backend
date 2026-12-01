@@ -28,6 +28,7 @@ import { getConnectionToken } from '@nestjs/mongoose';
 import { createObserveModule } from '@nestjs/observe';
 import type { Connection } from 'mongoose';
 import { AppController } from './app.controller.js';
+import { VideoWatermarkModule } from './workers/video-watermark/video-watermark.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -67,6 +68,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     FeedModule,
     NotificationsModule,
     SearchModule,
+    VideoWatermarkModule,
   ],
   controllers: [AppController],
   providers: [

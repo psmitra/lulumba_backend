@@ -1,4 +1,5 @@
 import { MediaStatus, MediaType } from '@app-types/media.types.js';
+import { WatermarkStatus } from '@app-types/video-processing-job.types.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class MediaResponseDto {
@@ -60,6 +61,36 @@ export class MediaStatusResponseDto {
 
   @ApiPropertyOptional({ type: String, nullable: true })
   failureReason: string | null;
+}
+
+export class WatermarkResponseDto {
+  @ApiProperty({
+    enum: WatermarkStatus,
+    description:
+      '`ready`: download `downloadUrl`. `queued` / `processing`: ask again ' +
+      'in a few seconds. `failed`: could not be made. `none`: not requested ' +
+      'yet (POST to request it). `unavailable`: switched off on this server.',
+  })
+  status: WatermarkStatus;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'uri',
+    description: 'Set when `ready`',
+  })
+  downloadUrl: string | null;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'forest-stream-watermarked.mp4',
+    description: 'Suggested name for the saved file',
+  })
+  fileName: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Bytes' })
+  size: number | null;
 }
 
 export class DeleteMediaResponseDto {

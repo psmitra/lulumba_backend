@@ -27,6 +27,7 @@ function fakeClient(): MockFtpClient {
     access: vi.fn().mockResolvedValue({ code: 230, message: 'ok' }),
     ensureDir: vi.fn().mockResolvedValue(undefined),
     uploadFrom: vi.fn().mockResolvedValue({ code: 226, message: 'ok' }),
+    downloadTo: vi.fn().mockResolvedValue({ code: 226, message: 'ok' }),
     rename: vi.fn().mockResolvedValue({ code: 250, message: 'ok' }),
     remove: vi.fn().mockResolvedValue({ code: 250, message: 'ok' }),
     size: vi.fn().mockResolvedValue(10),

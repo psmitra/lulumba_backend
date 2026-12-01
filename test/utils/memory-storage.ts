@@ -1,5 +1,6 @@
 import type { StorageProvider } from '@common/storage/interfaces/storage-provider.interface.js';
 import type { StorageResult } from '@common/storage/storage.types.js';
+import { writeFile } from 'node:fs/promises';
 
 /** Storage backend for e2e tests: files live in a Map. */
 export class MemoryStorageProvider implements StorageProvider {
@@ -27,6 +28,15 @@ export class MemoryStorageProvider implements StorageProvider {
   exists(key: string): Promise<boolean> {
     this.check();
     return Promise.resolve(this.files.has(key));
+  }
+
+  async downloadTo(key: string, filePath: string): Promise<void> {
+    this.check();
+    const stored = this.files.get(key);
+    if (!stored) {
+      throw new Error(`No such file: ${key}`);
+    }
+    await writeFile(filePath, stored.file);
   }
 
   getUrl(key: string): string {

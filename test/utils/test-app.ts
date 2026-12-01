@@ -63,17 +63,36 @@ export async function startTestApp(
     GHANAWORKS_CLIENT_ID: CLIENT_ID,
     GHANAWORKS_CLIENT_SECRET: CLIENT_SECRET,
     GHANAWORKS_REDIRECT_URI: REDIRECT_URI,
+    // Empty = the built-in default scopes, whatever the developer's .env says.
+    GHANAWORKS_SCOPES: '',
     FRONTEND_URL,
     THROTTLE_LIMIT: '10000',
     DEV_SHOW_TOKENS: '',
+    COOKIE_SECURE: 'true',
+    TRUST_PROXY_HOPS: '0',
+    LOG_JSON: 'false',
     // Validated at startup; never connected to.
     STORAGE_DRIVER: 'ftp',
     FTP_HOST: 'ftp.invalid',
     FTP_USERNAME: 'test',
     FTP_PASSWORD: 'test',
+    FTP_PORT: '21',
+    FTP_SECURE: 'false',
+    FTP_ROOT_PATH: '/lulumba',
     FTP_PUBLIC_BASE_URL: 'https://cdn.example.test/media',
+    STORAGE_MAX_IMAGE_MB: '10',
+    STORAGE_MAX_VIDEO_MB: '200',
+    STORAGE_MAX_DOCUMENT_MB: '20',
     // Small, so the quota is reachable with small test files.
     STORAGE_USER_QUOTA_MB: '1',
+    // Jobs are queued, but no FFmpeg runs during e2e tests.
+    WATERMARK_ENABLED: 'true',
+    WATERMARK_WORKER_ENABLED: 'false',
+    WATERMARK_LOGO_PATH: '',
+    WATERMARK_FONT_PATH: '',
+    WATERMARK_CONCURRENCY: '1',
+    WATERMARK_TIMEOUT_MINUTES: '30',
+    WATERMARK_MAX_ATTEMPTS: '3',
     ...envOverrides,
   });
 

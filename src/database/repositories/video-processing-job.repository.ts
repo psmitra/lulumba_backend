@@ -1,5 +1,9 @@
 import type { VideoProcessingJobEntity } from '@app-types/video-processing-job.types.js';
-import { VideoJobStatus } from '@app-types/video-processing-job.types.js';
+import {
+  VideoJobStatus,
+  VideoJobType,
+} from '@app-types/video-processing-job.types.js';
+import { isValidObjectId } from '@common/utils/object-id.util.js';
 import { VideoProcessingJob } from '@database/schemas/video-processing-job.schema.js';
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
@@ -28,6 +32,44 @@ export class VideoProcessingJobRepository extends BaseCrudRepository<
     dedupeKey: string,
   ): Promise<VideoProcessingJobEntity | null> {
     return this.findOne({ dedupeKey, status: { $in: ACTIVE } });
+  }
+
+  /** The most recent job of this type for an original, whatever its state. */
+  async findLatestForSource(
+    sourceMediaId: string,
+    jobType: VideoJobType,
+  ): Promise<VideoProcessingJobEntity | null> {
+    if (!isValidObjectId(sourceMediaId)) {
+      return null;
+    }
+    const [latest] = await this.findAll(
+      { sourceMediaId: new Types.ObjectId(sourceMediaId), jobType },
+      { sort: { createdAt: -1 }, limit: 1 },
+    );
+    return latest ?? null;
+  }
+
+  /** Back to the queue after a failed try that may succeed next time. */
+  markForRetry(id: string, failureCode: string): Promise<boolean> {
+    return this.updateOneWhere(
+      { _id: id, status: VideoJobStatus.Processing },
+      { $set: { status: VideoJobStatus.Queued, failureCode } },
+    );
+  }
+
+  /**
+   * Requeues jobs stuck in Processing since before `startedBefore`, e.g.
+   * after the server restarted mid-encode. Returns how many.
+   */
+  async requeueStale(startedBefore: Date): Promise<number> {
+    const result = await this.model.updateMany(
+      {
+        status: VideoJobStatus.Processing,
+        startedAt: { $lt: startedBefore },
+      },
+      { $set: { status: VideoJobStatus.Queued, failureCode: 'interrupted' } },
+    );
+    return result.modifiedCount;
   }
 
   /**

@@ -6,6 +6,14 @@ export interface StorageResult {
   mimeType: string;
 }
 
+export interface UploadOptions {
+  /**
+   * Makes browsers save the file under this name instead of playing it,
+   * where the backend supports it (S3 `Content-Disposition`).
+   */
+  downloadName?: string;
+}
+
 /** Top-level layout of stored files. Keys become `<folder>/<yyyy>/<mm>/<uuid>.<ext>`. */
 export enum StorageFolder {
   ProfileAvatars = 'profiles/avatars',

@@ -39,9 +39,15 @@ beforeAll(async () => {
     GHANAWORKS_CLIENT_ID: CLIENT_ID,
     GHANAWORKS_CLIENT_SECRET: CLIENT_SECRET,
     GHANAWORKS_REDIRECT_URI: REDIRECT_URI,
+    // Empty = the built-in default scopes, whatever the developer's .env says.
+    GHANAWORKS_SCOPES: '',
     FRONTEND_URL,
     THROTTLE_LIMIT: '10000',
     DEV_SHOW_TOKENS: '',
+    COOKIE_SECURE: 'true',
+    TRUST_PROXY_HOPS: '0',
+    // No FFmpeg work in auth tests.
+    WATERMARK_WORKER_ENABLED: 'false',
     // Validated at startup; never connected to by these tests.
     STORAGE_DRIVER: 'ftp',
     FTP_HOST: 'ftp.invalid',

@@ -1,4 +1,4 @@
-import type { MediaEntity } from '@app-types/media.types.js';
+import { MediaVariant, type MediaEntity } from '@app-types/media.types.js';
 import type { PostEntity } from '@app-types/post.types.js';
 import { StorageService } from '@common/services/storage.service.js';
 import { BookmarkRepository } from '@database/repositories/bookmark.repository.js';
@@ -38,21 +38,24 @@ export class PostPresenter {
       return [];
     }
     const postIds = posts.map((post) => post.id);
-    const [authors, media, likedIds, savedIds] = await Promise.all([
+    const mediaIds = posts.flatMap((post) =>
+      post.attachments.map((item) => item.mediaId.toString()),
+    );
+    const [authors, media, copies, likedIds, savedIds] = await Promise.all([
       this.profiles.findByExternalUserIds([
         ...new Set(posts.map((post) => post.authorId)),
       ]),
-      this.media.findActiveByIds(
-        posts.flatMap((post) =>
-          post.attachments.map((item) => item.mediaId.toString()),
-        ),
-      ),
+      this.media.findActiveByIds(mediaIds),
+      this.media.findReadyDerivativesOf(mediaIds, MediaVariant.Watermarked),
       callerId ? this.likes.findLikedPostIds(callerId, postIds) : [],
       callerId ? this.bookmarks.findSavedPostIds(callerId, postIds) : [],
     ]);
 
     const authorsById = new Map(authors.map((a) => [a.externalUserId, a]));
     const mediaById = new Map(media.map((item) => [item.id, item]));
+    const copyBySource = new Map(
+      copies.map((copy) => [copy.sourceMediaId!.toString(), copy]),
+    );
     const liked = new Set(likedIds);
     const saved = new Set(savedIds);
 
@@ -65,7 +68,7 @@ export class PostPresenter {
         author: ProfileSummaryDto.fromEntity(author),
         caption: post.caption || null,
         visibility: post.visibility,
-        attachments: this.attachments(post, mediaById),
+        attachments: this.attachments(post, mediaById, copyBySource),
         likesCount: post.likesCount,
         commentsCount: post.commentsCount,
         sharesCount: post.sharesCount,
@@ -91,12 +94,14 @@ export class PostPresenter {
   private attachments(
     post: PostEntity,
     mediaById: Map<string, MediaEntity>,
+    copyBySource: Map<string, MediaEntity>,
   ): AttachmentResponseDto[] {
     return [...post.attachments]
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .flatMap((attachment) => {
         const media = mediaById.get(attachment.mediaId.toString());
         if (!media) return [];
+        const copy = copyBySource.get(media.id);
         return [
           {
             mediaId: media.id,
@@ -106,6 +111,7 @@ export class PostPresenter {
             thumbnailUrl: media.thumbnailKey
               ? this.storage.getUrl(media.thumbnailKey)
               : null,
+            watermarkedUrl: copy ? this.storage.getUrl(copy.storageKey) : null,
             mimeType: media.mimeType,
             fileName: media.fileName,
             size: media.size,

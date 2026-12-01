@@ -390,3 +390,225 @@ describe('POST /media/:mediaId/complete', () => {
       .expect(400);
   });
 });
+
+describe('/media/:mediaId/watermark', () => {
+  const jobs = () => t.connection.collection('video_processing_jobs');
+  const mediaDocs = () => t.connection.collection('media');
+
+  /** Does what the FFmpeg worker does once an encode succeeds. */
+  async function finishJob(sourceId: string, ownerId: string) {
+    const { ObjectId } = await import('mongodb');
+    const key = `posts/videos/2026/12/${sourceId}-wm.mp4`;
+    t.storage.files.set(key, {
+      file: Buffer.alloc(4096),
+      mimeType: 'video/mp4',
+    });
+    const copy = await mediaDocs().insertOne({
+      ownerId,
+      mediaType: 'video',
+      variant: 'watermarked',
+      sourceMediaId: new ObjectId(sourceId),
+      status: 'ready',
+      fileName: 'clip-watermarked.mp4',
+      mimeType: 'video/mp4',
+      size: 4096,
+      storageProvider: 'ftp',
+      storageKey: key,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await jobs().updateOne(
+      { sourceMediaId: new ObjectId(sourceId) },
+      { $set: { status: 'completed', outputMediaId: copy.insertedId } },
+    );
+    return { key, copyId: copy.insertedId.toString() };
+  }
+
+  it('queues the watermarked copy as soon as a video is uploaded', async () => {
+    const owner = await user();
+    const video = await upload(
+      owner.token,
+      pad(MP4_HEADER),
+      'clip.mp4',
+      'video',
+    ).expect(201);
+    const id = video.body.data.id as string;
+
+    const { ObjectId } = await import('mongodb');
+    const queued = await jobs()
+      .find({ sourceMediaId: new ObjectId(id) })
+      .toArray();
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({
+      jobType: 'watermark',
+      status: 'queued',
+      requesterId: owner.id,
+      options: { includeCreatorUsername: true },
+    });
+
+    await request(t.http)
+      .get(`/api/v1/media/${id}/watermark`)
+      .set(as(owner.token))
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.data).toEqual({
+          status: 'queued',
+          downloadUrl: null,
+          fileName: null,
+          size: null,
+        }),
+      );
+    // Asking again never queues a second copy.
+    await request(t.http)
+      .post(`/api/v1/media/${id}/watermark`)
+      .set(as(owner.token))
+      .expect(200)
+      .expect(({ body }) => expect(body.data.status).toBe('queued'));
+    expect(
+      await jobs().countDocuments({ sourceMediaId: new ObjectId(id) }),
+    ).toBe(1);
+  });
+
+  it('is not made for images and documents', async () => {
+    const owner = await user();
+    const image = await upload(owner.token, pad(PNG_HEADER), 'a.png', 'image');
+    const { ObjectId } = await import('mongodb');
+    expect(
+      await jobs().countDocuments({
+        sourceMediaId: new ObjectId(image.body.data.id as string),
+      }),
+    ).toBe(0);
+    await request(t.http)
+      .get(`/api/v1/media/${image.body.data.id}/watermark`)
+      .set(as(owner.token))
+      .expect(400);
+  });
+
+  it('gives the download URL to whoever can see the post', async () => {
+    const owner = await user();
+    const viewer = await user();
+    const video = await upload(
+      owner.token,
+      pad(MP4_HEADER),
+      'clip.mp4',
+      'video',
+    );
+    const id = video.body.data.id as string;
+    const watermark = `/api/v1/media/${id}/watermark`;
+
+    // Not on a post yet: only the owner can see it.
+    await request(t.http).get(watermark).set(as(viewer.token)).expect(404);
+    const post = await request(t.http)
+      .post('/api/v1/posts')
+      .set(as(owner.token))
+      .send({
+        visibility: 'public',
+        attachments: [{ mediaId: id, sortOrder: 0 }],
+      })
+      .expect(201);
+    expect(post.body.data.attachments[0].watermarkedUrl).toBeNull();
+
+    const { key, copyId } = await finishJob(id, owner.id);
+    const url = `https://cdn.example.test/media/${key}`;
+    await request(t.http)
+      .get(watermark)
+      .set(as(viewer.token))
+      .expect(200)
+      .expect(({ body }) =>
+        expect(body.data).toEqual({
+          status: 'ready',
+          downloadUrl: url,
+          fileName: 'clip-watermarked.mp4',
+          size: 4096,
+        }),
+      );
+    const shown = await request(t.http)
+      .get(`/api/v1/posts/${post.body.data.id}`)
+      .set(as(viewer.token))
+      .expect(200);
+    expect(shown.body.data.attachments).toEqual([
+      expect.objectContaining({ mediaId: id, watermarkedUrl: url }),
+    ]);
+
+    // The copy itself can't be attached to a post.
+    await request(t.http)
+      .post('/api/v1/posts')
+      .set(as(owner.token))
+      .send({ attachments: [{ mediaId: copyId, sortOrder: 0 }] })
+      .expect((res) => expect(res.status).toBeGreaterThanOrEqual(400));
+  });
+
+  it('requeues videos without a copy, and lets only the owner retry a failure', async () => {
+    const owner = await user();
+    const viewer = await user();
+    const video = await upload(
+      owner.token,
+      pad(MP4_HEADER),
+      'clip.mp4',
+      'video',
+    );
+    const id = video.body.data.id as string;
+    await request(t.http)
+      .post('/api/v1/posts')
+      .set(as(owner.token))
+      .send({
+        visibility: 'public',
+        attachments: [{ mediaId: id, sortOrder: 0 }],
+      })
+      .expect(201);
+    const { ObjectId } = await import('mongodb');
+    const filter = { sourceMediaId: new ObjectId(id) };
+
+    // Like a video uploaded before watermarking existed.
+    await jobs().deleteMany(filter);
+    await request(t.http)
+      .get(`/api/v1/media/${id}/watermark`)
+      .set(as(viewer.token))
+      .expect(({ body }) => expect(body.data.status).toBe('none'));
+    await request(t.http)
+      .post(`/api/v1/media/${id}/watermark`)
+      .set(as(viewer.token))
+      .expect(({ body }) => expect(body.data.status).toBe('queued'));
+    expect(await jobs().countDocuments(filter)).toBe(1);
+
+    await jobs().updateMany(filter, {
+      $set: { status: 'failed', failureCode: 'encode_failed' },
+    });
+    await request(t.http)
+      .post(`/api/v1/media/${id}/watermark`)
+      .set(as(viewer.token))
+      .expect(({ body }) => expect(body.data.status).toBe('failed'));
+    await request(t.http)
+      .post(`/api/v1/media/${id}/watermark`)
+      .set(as(owner.token))
+      .expect(({ body }) => expect(body.data.status).toBe('queued'));
+    expect(await jobs().countDocuments(filter)).toBe(2);
+  });
+
+  it('deletes the copy with its original and keeps it out of the quota', async () => {
+    const owner = await user();
+    const video = await upload(
+      owner.token,
+      pad(MP4_HEADER),
+      'clip.mp4',
+      'video',
+    );
+    const id = video.body.data.id as string;
+    // A copy far bigger than the 1 MB test quota.
+    const { key, copyId } = await finishJob(id, owner.id);
+    const { ObjectId } = await import('mongodb');
+    await mediaDocs().updateOne(
+      { _id: new ObjectId(copyId) },
+      { $set: { size: 50 * 1024 * 1024 } },
+    );
+    await upload(owner.token, pad(PNG_HEADER), 'a.png', 'image').expect(201);
+
+    await request(t.http)
+      .delete(`/api/v1/media/${id}`)
+      .set(as(owner.token))
+      .expect(200);
+    expect(t.storage.files.has(key)).toBe(false);
+    const copy = await mediaDocs().findOne({ _id: new ObjectId(copyId) });
+    expect(copy?.deletedAt).toBeInstanceOf(Date);
+  });
+});

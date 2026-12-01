@@ -34,6 +34,7 @@ import {
   DeleteMediaResponseDto,
   MediaResponseDto,
   MediaStatusResponseDto,
+  WatermarkResponseDto,
 } from '../dto/media-response.dto.js';
 import { MediaService } from '../service/media.service.js';
 
@@ -143,6 +144,49 @@ export class MediaController {
   ): Promise<ApiResponse<MediaStatusResponseDto>> {
     return successResponse(
       await this.mediaService.status(mediaId, auth.externalUserId),
+    );
+  }
+
+  @Get(':mediaId/watermark')
+  @ApiOperation({
+    summary: 'Watermarked copy of a video: status and download URL',
+    description:
+      'For "Download with watermark". The copy (logo + creator @username) ' +
+      'is made in the background as soon as a video is uploaded; while it ' +
+      'is `queued` or `processing`, ask again every few seconds. Read-only: ' +
+      'use POST to request a copy that does not exist yet.',
+  })
+  @ApiParam({ name: 'mediaId', example: '665f1c2e8b3a4d0012ab34cd' })
+  @ApiSuccessResponse(WatermarkResponseDto)
+  @ApiErrorResponses(HttpStatus.BAD_REQUEST, HttpStatus.NOT_FOUND)
+  async watermark(
+    @CurrentAuth() auth: AuthContext,
+    @Param('mediaId', ParseObjectIdPipe) mediaId: string,
+  ): Promise<ApiResponse<WatermarkResponseDto>> {
+    return successResponse(
+      await this.mediaService.watermark(mediaId, auth.externalUserId),
+    );
+  }
+
+  @Post(':mediaId/watermark')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Get or request the watermarked copy of a video',
+    description:
+      'Same answer as GET, but queues the copy when there is none (videos ' +
+      'uploaded before watermarking existed). Safe to call repeatedly: an ' +
+      'existing or in-progress copy is never made twice. The uploader may ' +
+      'also retry a `failed` copy.',
+  })
+  @ApiParam({ name: 'mediaId', example: '665f1c2e8b3a4d0012ab34cd' })
+  @ApiSuccessResponse(WatermarkResponseDto)
+  @ApiErrorResponses(HttpStatus.BAD_REQUEST, HttpStatus.NOT_FOUND)
+  async requestWatermark(
+    @CurrentAuth() auth: AuthContext,
+    @Param('mediaId', ParseObjectIdPipe) mediaId: string,
+  ): Promise<ApiResponse<WatermarkResponseDto>> {
+    return successResponse(
+      await this.mediaService.requestWatermark(mediaId, auth.externalUserId),
     );
   }
 

@@ -11,7 +11,14 @@ import type { FtpStorageConfig } from '@common/config/storage.config.js';
 /** The part of basic-ftp's Client this provider uses (mockable in tests). */
 export type FtpClient = Pick<
   Client,
-  'access' | 'ensureDir' | 'uploadFrom' | 'rename' | 'remove' | 'size' | 'close'
+  | 'access'
+  | 'ensureDir'
+  | 'uploadFrom'
+  | 'downloadTo'
+  | 'rename'
+  | 'remove'
+  | 'size'
+  | 'close'
 >;
 
 export type FtpClientFactory = (timeoutMs: number) => FtpClient;
@@ -83,6 +90,13 @@ export class FtpStorageProvider implements StorageProvider {
         if (isFileUnavailable(error)) return false;
         throw error;
       }
+    });
+  }
+
+  async downloadTo(key: string, filePath: string): Promise<void> {
+    const path = this.remotePath(key);
+    await this.withClient(async (client) => {
+      await client.downloadTo(filePath, path);
     });
   }
 

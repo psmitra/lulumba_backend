@@ -22,7 +22,10 @@ import {
   FOLDER_KINDS,
   StorageFolder,
 } from '@common/storage/storage.types.js';
-import type { StorageResult } from '@common/storage/storage.types.js';
+import type {
+  StorageResult,
+  UploadOptions,
+} from '@common/storage/storage.types.js';
 
 const MB = 1024 * 1024;
 
@@ -85,10 +88,19 @@ export class StorageService {
     file: Buffer,
     key: string,
     mimeType: string,
+    options?: UploadOptions,
   ): Promise<StorageResult> {
     assertValidStorageKey(key);
     return this.run('upload', key, () =>
-      this.provider.upload(file, key, mimeType),
+      this.provider.upload(file, key, mimeType, options),
+    );
+  }
+
+  /** Copies a stored file to a local path (e.g. a temp file for FFmpeg). */
+  async downloadTo(key: string, filePath: string): Promise<void> {
+    assertValidStorageKey(key);
+    await this.run('download', key, () =>
+      this.provider.downloadTo(key, filePath),
     );
   }
 
@@ -147,7 +159,7 @@ function kindOf(mimeType: string): FileKind | undefined {
 }
 
 /** `<folder>/<yyyy>/<mm>/<uuid>.<ext>`: predictable layout, unguessable name. */
-function generateKey(folder: StorageFolder, extension: string): string {
+export function generateKey(folder: StorageFolder, extension: string): string {
   const now = new Date();
   const month = String(now.getUTCMonth() + 1).padStart(2, '0');
   return `${folder}/${now.getUTCFullYear()}/${month}/${randomUUID()}.${extension}`;

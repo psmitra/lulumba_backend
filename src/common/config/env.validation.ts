@@ -158,6 +158,64 @@ export class EnvironmentVariables {
   @Min(1)
   STORAGE_USER_QUOTA_MB: number = 2048;
 
+  // ---- Video watermark (FFmpeg) -------------------------------------------
+
+  // Every uploaded video gets a watermarked copy (logo + @username) for
+  // "Download with watermark". Off: no copies are made and the download
+  // endpoint answers `unavailable`.
+  @IsOptional()
+  @Transform(({ value }) => value !== 'false' && value !== false)
+  @IsBoolean()
+  WATERMARK_ENABLED: boolean = true;
+
+  // Run the FFmpeg worker in this process. Turn off on API servers when a
+  // separate worker process makes the copies; jobs still get queued.
+  @IsOptional()
+  @Transform(({ value }) => value !== 'false' && value !== false)
+  @IsBoolean()
+  WATERMARK_WORKER_ENABLED: boolean = true;
+
+  // Executables; a bare name is looked up on PATH.
+  @Transform(({ value }) => emptyToUndefined(value) ?? 'ffmpeg')
+  @IsString()
+  FFMPEG_PATH: string = 'ffmpeg';
+
+  @Transform(({ value }) => emptyToUndefined(value) ?? 'ffprobe')
+  @IsString()
+  FFPROBE_PATH: string = 'ffprobe';
+
+  // Optional PNG (transparent background) drawn left of the text.
+  @Transform(({ value }) => emptyToUndefined(value))
+  @IsOptional()
+  @IsString()
+  WATERMARK_LOGO_PATH?: string;
+
+  // Optional .ttf/.otf for the text; FFmpeg's default font otherwise.
+  @Transform(({ value }) => emptyToUndefined(value))
+  @IsOptional()
+  @IsString()
+  WATERMARK_FONT_PATH?: string;
+
+  // Videos encoded at the same time by this process. Encoding is CPU-heavy.
+  @Transform(({ value }) => (value === undefined ? 1 : Number(value)))
+  @IsInt()
+  @Min(1)
+  @Max(8)
+  WATERMARK_CONCURRENCY: number = 1;
+
+  // One encode is stopped after this long and retried.
+  @Transform(({ value }) => (value === undefined ? 30 : Number(value)))
+  @IsInt()
+  @Min(1)
+  WATERMARK_TIMEOUT_MINUTES: number = 30;
+
+  // Tries per video before the job is marked failed.
+  @Transform(({ value }) => (value === undefined ? 3 : Number(value)))
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  WATERMARK_MAX_ATTEMPTS: number = 3;
+
   // Development only: after the GhanaWorks login, /auth/callback shows the
   // access and refresh tokens as JSON instead of redirecting to FRONTEND_URL,
   // so the API can be tested without a frontend. Refused in production.
