@@ -1,6 +1,5 @@
 import { MediaType } from '@app-types/media.types.js';
 import { ALLOWED_MIME_TYPES } from '@common/storage/storage.types.js';
-import { describe, expect, it } from 'vitest';
 import {
   EXTENSIONS_FOR_MIME,
   extensionsFor,

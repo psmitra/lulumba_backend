@@ -1,5 +1,4 @@
 import { FTPError } from 'basic-ftp';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 import { InvalidStorageKeyError } from '../../storage.errors.js';
 import type { FtpStorageConfig } from '@common/config/storage.config.js';

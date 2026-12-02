@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest';
 import { pkceS256Challenge, randomToken, safeEqual } from './crypto.util.js';
 
 describe('crypto utils', () => {

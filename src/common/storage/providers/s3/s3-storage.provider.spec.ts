@@ -5,7 +5,6 @@ import {
   S3ServiceException,
 } from '@aws-sdk/client-s3';
 import type { S3StorageConfig } from '@common/config/storage.config.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvalidStorageKeyError } from '../../storage.errors.js';
 import { S3StorageProvider } from './s3-storage.provider.js';
 
