@@ -59,7 +59,12 @@ $ npm run test:cov
 
 ## Authentication (GhanaWorks SSO)
 
-Users sign in with their GhanaWorks account (OAuth 2.0 Authorization Code + PKCE, per GhanaWorks' *SSO Integration* guide and *Social app SSO hand-off*). This API is the confidential client; React never sees the client secret or the refresh token. Only active normal user accounts (`account_type = user`, `status = active`) can sign in.
+Users sign in with their GhanaWorks account, in either of two ways:
+
+- **Through GhanaWorks** (OAuth 2.0 Authorization Code + PKCE, per GhanaWorks' *SSO Integration* guide and *Social app SSO hand-off*). Someone already signed in on GhanaWorks gets in without typing anything (`prompt=none`).
+- **On our own form** with GhanaWorks email + password (GhanaWorks `POST /api/v1/auth/login`), or by **signing up** here, which creates a GhanaWorks account (GhanaWorks `POST /api/v1/users`, server to server) and signs it in. The account works on GhanaWorks and every portal.
+
+This API is the confidential client; React never sees the client secret, the refresh token or the password-login token's cookie. Only active normal user accounts (`account_type = user`, `status = active`) can sign in.
 
 All routes live under `/api/v1` (e.g. `GET /api/v1/posts`), except `GET /health`. Add a new version per controller or handler with `@Version('2')`.
 
@@ -67,12 +72,15 @@ All routes live under `/api/v1` (e.g. `GET /api/v1/posts`), except `GET /health`
 |---|---|---|
 | `GET /api/v1/auth/login` | Browser link | Redirects to GhanaWorks `/oauth/authorize`. `?prompt=none` signs in silently (no GhanaWorks screen) |
 | `GET /api/v1/auth/callback` | GhanaWorks redirect | Exchanges the code, syncs the profile from GhanaWorks' `/api/v1/auth/me`, sets the HttpOnly refresh cookie, redirects to `FRONTEND_URL` (`?auth_error=...` on failure, see below) |
-| `POST /api/v1/auth/refresh` | React | Returns `{ accessToken, expiresIn }` and rotates the cookie. Also checks the user with GhanaWorks `/api/v1/auth/me` and refreshes name and photo. Send `credentials: 'include'` and header `X-CSRF-Protection: 1`. |
+| `POST /api/v1/auth/password-login` | React | `{ email, password }`. Sets the HttpOnly `lumumba_session` cookie and returns `{ accessToken, expiresIn }`. `401`: wrong email or password, or inactive account |
+| `POST /api/v1/auth/signup` | React | `{ firstName, lastName, email, phone, countryId, password }`. Creates the GhanaWorks account and signs it in: `201` with `{ signedIn: true, accessToken, expiresIn }`, or `{ signedIn: false }` if the account was created but sign-in failed (show the sign-in form). `400` lists field errors in `error.details`, e.g. `email` already taken |
+| `POST /api/v1/auth/refresh` | React | Returns `{ accessToken, expiresIn }` from either session cookie (rotating `lumumba_rt`). Also checks the user with GhanaWorks `/api/v1/auth/me` and refreshes name and photo. Send `credentials: 'include'` and header `X-CSRF-Protection: 1`, also on password-login and signup. |
 | `GET /api/v1/auth/me` | React | Current profile |
+| `GET` / `PATCH /api/v1/auth/account` | React | The GhanaWorks account details (name, email, phone, country, state, address), and editing them in GhanaWorks (GhanaWorks `PATCH /api/v1/auth/me`) |
 | `POST /api/v1/auth/logout` | React | Logs out here, in GhanaWorks and in every portal |
 | `POST /api/v1/auth/backchannel-logout` | GhanaWorks | Register this URL as the client's `--logout-url` |
 
-React keeps the access token in memory and sends `Authorization: Bearer <token>`. Every route needs it unless marked `@Public()`. Tokens are verified with GhanaWorks' JWKS (`aud` must equal `GHANAWORKS_CLIENT_ID`), and tokens issued before the user's last logout are rejected.
+React keeps the access token in memory and sends `Authorization: Bearer <token>`. Every route needs it unless marked `@Public()`. Tokens are verified with GhanaWorks' JWKS, and tokens issued before the user's last logout are rejected. A token whose `aud` is `GHANAWORKS_CLIENT_ID` came from the GhanaWorks sign-in; any other token is only accepted if our password login or signup issued it (recorded in `login_sessions`). Those tokens last 30 days with no refresh token, and GhanaWorks sends us no back-channel logout for them, so they are re-checked with GhanaWorks `/api/v1/auth/me` at most once a minute: a logout on GhanaWorks or another portal ends them here within a minute.
 
 **On app load React calls `POST /api/v1/auth/refresh`** (this is the hand-off's "gate the app on `/auth/me`"):
 
@@ -92,7 +100,7 @@ React keeps the access token in memory and sends `Authorization: Bearer <token>`
 | `ghanaworks_unavailable` | GhanaWorks is down or unreachable |
 | `login_failed` | Anything else (bad state, expired or reused code) |
 
-Login requests the scopes `profile users.read favorites.read favorites.write` (override with `GHANAWORKS_SCOPES`).
+Login requests the scopes `profile profile.write users.read favorites.read favorites.write` (override with `GHANAWORKS_SCOPES`). `profile.write` is for `PATCH /auth/account`; sessions from before it was added get `403` there until the user signs in again. Signup needs our client to be allowed the `client_credentials` grant with scope `users.create`. Password login and signup are rate limited to `AUTH_THROTTLE_LIMIT` (default 10) per minute per IP.
 
 Testing the API without a frontend: set `DEV_SHOW_TOKENS=true` in `.env` and open `/api/v1/auth/login` in a browser that is signed in to GhanaWorks. Instead of redirecting to `FRONTEND_URL`, the callback shows your access token, refresh token, decoded claims and profile as JSON. Use the access token in Swagger (`/docs` → Authorize), Postman or curl; it lasts 15 minutes, then open `/api/v1/auth/login` again. The app refuses to start with it when `APP_ENV=production`.
 

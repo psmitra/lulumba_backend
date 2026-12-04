@@ -159,7 +159,7 @@ describe('sign in with GhanaWorks', () => {
       client_id: CLIENT_ID,
       redirect_uri: REDIRECT_URI,
       response_type: 'code',
-      scope: 'profile users.read favorites.read favorites.write',
+      scope: 'profile profile.write users.read favorites.read favorites.write',
       code_challenge_method: 'S256',
     });
     expect(location.searchParams.has('prompt')).toBe(false);

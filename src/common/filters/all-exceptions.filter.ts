@@ -118,7 +118,10 @@ function fromHttpException(exception: HttpException): NormalizedError {
     return { statusCode, message: response };
   }
 
-  const { message } = response as { message?: unknown };
+  const { message, details } = response as {
+    message?: unknown;
+    details?: unknown;
+  };
 
   // ValidationPipe reports one message per failed constraint as an array.
   if (Array.isArray(message)) {
@@ -132,6 +135,16 @@ function fromHttpException(exception: HttpException): NormalizedError {
   return {
     statusCode,
     message: typeof message === 'string' ? message : exception.message,
+    // Thrown as `new XException({ message, details: ApiErrorDetail[] })`.
+    ...(Array.isArray(details) ? { details: details.map(toDetail) } : {}),
+  };
+}
+
+function toDetail(item: unknown): ApiErrorDetail {
+  const { field, message } = (item ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof field === 'string' ? { field } : {}),
+    message: typeof message === 'string' ? message : String(item),
   };
 }
 

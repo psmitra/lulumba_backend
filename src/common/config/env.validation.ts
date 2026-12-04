@@ -20,9 +20,10 @@ import { StorageDriver } from '../enums/storage-driver.enum.js';
 
 const URL_OPTIONS = { require_tld: false, require_protocol: true };
 
-// The user-login scopes granted in GhanaWorks' Social app hand-off.
+// The user-login scopes granted in GhanaWorks' Social app hand-off, plus
+// profile.write for PATCH /auth/account.
 const DEFAULT_GHANAWORKS_SCOPES =
-  'profile users.read favorites.read favorites.write';
+  'profile profile.write users.read favorites.read favorites.write';
 
 export class EnvironmentVariables {
   @IsString()
@@ -128,6 +129,12 @@ export class EnvironmentVariables {
   @IsInt()
   @Min(1)
   THROTTLE_LIMIT: number = 120;
+
+  // Email + password sign-in and sign-up attempts per minute per IP.
+  @Transform(({ value }) => (value === undefined ? 10 : Number(value)))
+  @IsInt()
+  @Min(1)
+  AUTH_THROTTLE_LIMIT: number = 10;
 
   // ---- File storage ------------------------------------------------------
 

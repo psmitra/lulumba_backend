@@ -9,6 +9,16 @@ import type { GhanaWorksUser } from '@modules/auth/ghanaworks/ghanaworks.client.
 
 export const CLIENT_ID = '3';
 export const CLIENT_SECRET = 'test-client-secret';
+/** GhanaWorks' "API login" personal access client: `aud` of login tokens. */
+export const LOGIN_CLIENT_ID = '9';
+/** What POST /api/v1/auth/login tokens carry (GhanaWorks LOGIN_SCOPES). */
+const LOGIN_SCOPES = [
+  'profile',
+  'profile.write',
+  'users.read',
+  'favorites.read',
+  'favorites.write',
+];
 const KID = 'gw-test';
 
 interface PendingCode {
@@ -19,11 +29,19 @@ interface PendingCode {
 
 /**
  * In-process stand-in for GhanaWorks, implementing the endpoints of its SSO
- * guide: /oauth/token, /api/v1/auth/me, /api/v1/auth/logout and JWKS.
+ * guide (/oauth/token, /api/v1/auth/me, /api/v1/auth/logout, JWKS) and of
+ * its first-party API (POST /api/v1/auth/login, PATCH /api/v1/auth/me,
+ * POST /api/v1/users).
  */
 export class FakeGhanaWorks {
   readonly privateKey: KeyObject;
   readonly logoutCalls: string[] = [];
+  /** Bodies GhanaWorks received on POST /api/v1/users. */
+  readonly createdUsers: Record<string, unknown>[] = [];
+  /** client_credentials tokens issued. */
+  serverTokensIssued = 0;
+  /** User ids for accounts created through POST /api/v1/users. */
+  nextUserId = 90_000;
   baseUrl = '';
   redirectUri = '';
 
@@ -31,6 +49,13 @@ export class FakeGhanaWorks {
   private readonly codes = new Map<string, PendingCode>();
   private readonly refreshTokens = new Map<string, GhanaWorksUser>();
   private readonly accessTokens = new Map<string, GhanaWorksUser>();
+  /** Accounts that can sign in with POST /api/v1/auth/login, by email. */
+  private readonly accounts = new Map<
+    string,
+    { user: GhanaWorksUser; password: string }
+  >();
+  /** client_credentials tokens (scope users.create). */
+  private readonly serverTokens = new Set<string>();
   /** Changes made in GhanaWorks after sign-in, by user id. */
   private readonly userChanges = new Map<number, Partial<GhanaWorksUser>>();
   /** Users whose tokens /auth/me rejects with 401 (e.g. deactivated). */
@@ -74,6 +99,21 @@ export class FakeGhanaWorks {
   /** The user is edited in GhanaWorks; /auth/me shows it from now on. */
   changeUser(id: number, changes: Partial<GhanaWorksUser>): void {
     this.userChanges.set(id, { ...this.userChanges.get(id), ...changes });
+  }
+
+  /** A GhanaWorks account that can sign in with email and password. */
+  addAccount(user: GhanaWorksUser, email: string, password: string): void {
+    this.accounts.set(email.toLowerCase(), { user, password });
+  }
+
+  /** GhanaWorks' global logout: every token of the user stops working. */
+  revokeUser(id: number): void {
+    for (const [token, owner] of this.accessTokens) {
+      if (owner.id === id) this.accessTokens.delete(token);
+    }
+    for (const [token, owner] of this.refreshTokens) {
+      if (owner.id === id) this.refreshTokens.delete(token);
+    }
   }
 
   /** GhanaWorks' /auth/me answers 401 for this user's tokens. */
@@ -135,21 +175,152 @@ export class FakeGhanaWorks {
     if (url.pathname === '/api/v1/auth/me') {
       const user = bearer ? this.accessTokens.get(bearer) : undefined;
       if (!user || this.rejectedUsers.has(user.id)) {
-        return json(res, 401, {});
+        return json(res, 401, { message: 'Unauthenticated.' });
+      }
+      if (req.method === 'PATCH') {
+        return this.updateMe(user, JSON.parse(await body(req)), res);
       }
       return json(res, 200, { ...user, ...this.userChanges.get(user.id) });
+    }
+    if (url.pathname === '/api/v1/auth/login' && req.method === 'POST') {
+      return this.passwordLogin(JSON.parse(await body(req)), res);
+    }
+    if (url.pathname === '/api/v1/users' && req.method === 'POST') {
+      if (!bearer || !this.serverTokens.has(bearer)) {
+        return json(res, 401, { message: 'Unauthenticated.' });
+      }
+      return this.createUser(JSON.parse(await body(req)), res);
     }
     if (url.pathname === '/api/v1/auth/logout' && req.method === 'POST') {
       const user = bearer ? this.accessTokens.get(bearer) : undefined;
       if (!user) return json(res, 401, {});
       this.logoutCalls.push(String(user.id));
-      for (const [token, owner] of this.refreshTokens) {
-        if (owner.id === user.id) this.refreshTokens.delete(token);
-      }
+      this.revokeUser(user.id);
       res.writeHead(204).end();
       return;
     }
     json(res, 404, {});
+  }
+
+  /** POST /api/v1/auth/login, as GhanaWorks' AuthController::login. */
+  private async passwordLogin(
+    input: { email?: string; password?: string },
+    res: ServerResponse,
+  ) {
+    const account = this.accounts.get(String(input.email).toLowerCase());
+    if (!account || account.password !== input.password) {
+      return json(res, 401, { message: 'Invalid email or password.' });
+    }
+    const user = { ...account.user, ...this.userChanges.get(account.user.id) };
+    if (user.status !== 'active') {
+      return json(res, 401, { message: 'Account inactive.' });
+    }
+    const exp = Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60;
+    const accessToken = await this.sign({
+      aud: LOGIN_CLIENT_ID,
+      sub: String(user.id),
+      exp,
+      scopes: LOGIN_SCOPES,
+    });
+    this.accessTokens.set(accessToken, account.user);
+    json(res, 200, {
+      token_type: 'Bearer',
+      access_token: accessToken,
+      expires_at: new Date(exp * 1000).toISOString(),
+      scopes: LOGIN_SCOPES,
+      user,
+    });
+  }
+
+  /** POST /api/v1/users, as GhanaWorks' UserRegistrar::rules(). */
+  private createUser(input: Record<string, unknown>, res: ServerResponse) {
+    const errors: Record<string, string[]> = {};
+    for (const field of [
+      'fname',
+      'lname',
+      'email',
+      'phone',
+      'country',
+      'password',
+      'password_confirmation',
+    ]) {
+      if (input[field] === undefined || input[field] === '') {
+        errors[field] = [`The ${field} field is required.`];
+      }
+    }
+    const email = (
+      typeof input.email === 'string' ? input.email : ''
+    ).toLowerCase();
+    if (this.accounts.has(email)) {
+      errors.email = ['The email has already been taken.'];
+    }
+    if (input.password !== input.password_confirmation) {
+      errors.password_confirmation = [
+        'The password confirmation field must match password.',
+      ];
+    }
+    if (Object.keys(errors).length > 0) {
+      return validationError(res, errors);
+    }
+
+    this.createdUsers.push(input);
+    this.nextUserId += 1;
+    const user: GhanaWorksUser = {
+      id: this.nextUserId,
+      account_type: 'user',
+      first_name: String(input.fname),
+      last_name: String(input.lname),
+      name: `${String(input.fname)} ${String(input.lname)}`,
+      email,
+      phone: String(input.phone),
+      country_id: Number(input.country),
+      image_url: null,
+      status: 'active',
+    };
+    this.addAccount(user, email, String(input.password));
+    json(res, 201, {
+      id: user.id,
+      first_name: user.first_name,
+      last_name: user.last_name,
+      name: user.name,
+      image_url: null,
+    });
+  }
+
+  /** PATCH /api/v1/auth/me, as GhanaWorks' AuthController::updateMe. */
+  private updateMe(
+    user: GhanaWorksUser,
+    input: Record<string, unknown>,
+    res: ServerResponse,
+  ) {
+    if (
+      input.phone !== undefined &&
+      !/^\d{6,20}$/.test(typeof input.phone === 'string' ? input.phone : '')
+    ) {
+      return validationError(res, {
+        phone: ['The phone field format is invalid.'],
+      });
+    }
+    const changes: Partial<GhanaWorksUser> = {};
+    for (const field of [
+      'first_name',
+      'last_name',
+      'phone',
+      'country_id',
+      'state_id',
+      'street_address',
+      'postal_code',
+    ] as const) {
+      if (input[field] !== undefined) {
+        (changes as Record<string, unknown>)[field] = input[field];
+      }
+    }
+    const current = { ...user, ...this.userChanges.get(user.id) };
+    if (changes.first_name !== undefined || changes.last_name !== undefined) {
+      changes.name = `${changes.first_name ?? current.first_name} ${changes.last_name ?? current.last_name}`;
+    }
+    this.changeUser(user.id, changes);
+    json(res, 200, { ...user, ...this.userChanges.get(user.id) });
   }
 
   private async token(form: URLSearchParams, res: ServerResponse) {
@@ -158,6 +329,17 @@ export class FakeGhanaWorks {
       form.get('client_secret') !== CLIENT_SECRET
     ) {
       return json(res, 401, { error: 'invalid_client' });
+    }
+
+    if (form.get('grant_type') === 'client_credentials') {
+      const token = randomUUID();
+      this.serverTokens.add(token);
+      this.serverTokensIssued += 1;
+      return json(res, 200, {
+        token_type: 'Bearer',
+        expires_in: 3600,
+        access_token: token,
+      });
     }
 
     let user: GhanaWorksUser | undefined;
@@ -197,6 +379,14 @@ export class FakeGhanaWorks {
       refresh_token: refreshToken,
     });
   }
+}
+
+function validationError(
+  res: ServerResponse,
+  errors: Record<string, string[]>,
+) {
+  const [first] = Object.values(errors).flat();
+  json(res, 422, { message: first, errors });
 }
 
 function json(res: ServerResponse, status: number, data: unknown): void {

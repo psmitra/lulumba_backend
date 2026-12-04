@@ -17,6 +17,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Patch,
   Post,
   Query,
   Req,
@@ -28,6 +29,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   ApiBody,
   ApiConsumes,
+  ApiCreatedResponse,
   ApiExcludeEndpoint,
   ApiFoundResponse,
   ApiNoContentResponse,
@@ -37,22 +39,29 @@ import {
   ApiSecurity,
   ApiTags,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import { decodeJwt } from 'jose';
 import {
+  AUTH_THROTTLE,
   CSRF_HEADER,
   OAUTH_COOKIE,
   REFRESH_COOKIE,
+  SESSION_COOKIE,
 } from '../auth.constants.js';
 import { CurrentAuth } from '../decorators/current-auth.decorator.js';
 import { Public } from '../decorators/public.decorator.js';
 import { AccessTokenResponseDto } from '../dto/access-token-response.dto.js';
+import { AccountResponseDto, UpdateAccountDto } from '../dto/account.dto.js';
+import { PasswordLoginDto } from '../dto/password-login.dto.js';
+import { SignupResponseDto } from '../dto/signup-response.dto.js';
+import { SignupDto } from '../dto/signup.dto.js';
 import { GhanaWorksError } from '../ghanaworks/ghanaworks.client.js';
 import type { TokenSet } from '../ghanaworks/ghanaworks.client.js';
 import { CsrfGuard } from '../guards/csrf.guard.js';
 import type { AuthContext } from '../interfaces/auth-context.interface.js';
 import { AuthService } from '../service/auth.service.js';
-import type { LoginResult } from '../service/auth.service.js';
+import type { LoginResult, SessionToken } from '../service/auth.service.js';
 
 @ApiTags('auth')
 @ApiErrorResponses(HttpStatus.TOO_MANY_REQUESTS)
@@ -179,10 +188,80 @@ export class AuthController {
       return this.backToFrontend(res, loginErrorCode(failure), returnTo);
     }
     this.setRefreshCookie(res, login.tokens);
+    // One session per browser: this sign-in replaces a password one.
+    res.clearCookie(SESSION_COOKIE.name, this.cookie(SESSION_COOKIE, false));
     if (this.devShowTokens) {
       return this.showTokens(req, res, login);
     }
     this.backToFrontend(res, undefined, returnTo);
+  }
+
+  /**
+   * Email + password sign-in on this app's own form (GhanaWorks POST
+   * /api/v1/auth/login). Like the callback, it stores the session in an
+   * HttpOnly cookie; it also returns the access token right away.
+   */
+  @Public()
+  @UseGuards(CsrfGuard)
+  @Throttle(AUTH_THROTTLE)
+  @Post('password-login')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Sign in with GhanaWorks email and password',
+    description:
+      `Sets the \`${SESSION_COOKIE.name}\` cookie (use POST /auth/refresh on ` +
+      `later app loads). Must come from FRONTEND_URL with \`${CSRF_HEADER}: 1\`. ` +
+      '`401`: wrong email or password, or inactive account. `403`: not a ' +
+      'normal user account, or the social profile is disabled.',
+  })
+  @ApiSecurity({ [SWAGGER_AUTH.csrf]: [] })
+  @ApiSuccessResponse(AccessTokenResponseDto)
+  @ApiErrorResponses(
+    HttpStatus.BAD_REQUEST,
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
+  async passwordLogin(
+    @Body() body: PasswordLoginDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ApiResponse<AccessTokenResponseDto>> {
+    const session = await this.auth.passwordLogin(body.email, body.password);
+    this.setSessionCookie(res, session);
+    return successResponse(session);
+  }
+
+  /**
+   * Creates a GhanaWorks account (POST /api/v1/users, server to server) and
+   * signs it in like /auth/password-login.
+   */
+  @Public()
+  @UseGuards(CsrfGuard)
+  @Throttle(AUTH_THROTTLE)
+  @Post('signup')
+  @ApiOperation({
+    summary: 'Create a GhanaWorks account and sign in',
+    description:
+      'The account is a normal GhanaWorks user, usable on GhanaWorks and ' +
+      'every portal. `400` lists field errors in `error.details` (e.g. ' +
+      '`email`: already taken). On `201` with `signedIn: true` the ' +
+      `\`${SESSION_COOKIE.name}\` cookie is set; with \`signedIn: false\` the ` +
+      'account was created but sign-in failed: show the sign-in form. Must ' +
+      `come from FRONTEND_URL with \`${CSRF_HEADER}: 1\`.`,
+  })
+  @ApiSecurity({ [SWAGGER_AUTH.csrf]: [] })
+  @ApiCreatedResponse({ type: SignupResponseDto })
+  @ApiErrorResponses(HttpStatus.BAD_REQUEST, HttpStatus.SERVICE_UNAVAILABLE)
+  async signup(
+    @Body() body: SignupDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ApiResponse<SignupResponseDto>> {
+    const session = await this.auth.signup(body);
+    if (!session) {
+      return successResponse({ signedIn: false }, 'Account created');
+    }
+    this.setSessionCookie(res, session);
+    return successResponse({ signedIn: true, ...session }, 'Account created');
   }
 
   /** Step 3: React gets (and later renews) its access token. */
@@ -193,11 +272,13 @@ export class AuthController {
   @ApiOperation({
     summary: 'Get or renew the access token',
     description:
-      `Authenticated by the \`${REFRESH_COOKIE.name}\` cookie. Must come from ` +
-      `FRONTEND_URL with \`${CSRF_HEADER}: 1\`, so it can't be tried from here. ` +
-      'Call it on every app load: it also checks the user with GhanaWorks ' +
-      '`/api/v1/auth/me`. `401`: signed out, show the sign-in. `503`: ' +
-      'GhanaWorks is unavailable; the session is kept, retry later.',
+      `Authenticated by the \`${REFRESH_COOKIE.name}\` cookie (GhanaWorks ` +
+      `sign-in) or the \`${SESSION_COOKIE.name}\` cookie (email + password ` +
+      `sign-in). Must come from FRONTEND_URL with \`${CSRF_HEADER}: 1\`, so ` +
+      "it can't be tried from here. Call it on every app load: it also " +
+      'checks the user with GhanaWorks `/api/v1/auth/me`. `401`: signed ' +
+      'out, show the sign-in. `503`: GhanaWorks is unavailable; the session ' +
+      'is kept, retry later.',
   })
   // Cookie AND header: one requirement object holding both schemes.
   @ApiSecurity({ [SWAGGER_AUTH.refreshCookie]: [], [SWAGGER_AUTH.csrf]: [] })
@@ -212,16 +293,20 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<ApiResponse<AccessTokenResponseDto>> {
     const refreshToken = readCookie(req, REFRESH_COOKIE.name);
+    const sessionToken = readCookie(req, SESSION_COOKIE.name);
     try {
-      if (!refreshToken) {
-        throw new UnauthorizedException('Not signed in');
+      if (refreshToken) {
+        const tokens = await this.auth.refresh(refreshToken);
+        this.setRefreshCookie(res, tokens);
+        return successResponse({
+          accessToken: tokens.access_token,
+          expiresIn: tokens.expires_in,
+        });
       }
-      const tokens = await this.auth.refresh(refreshToken);
-      this.setRefreshCookie(res, tokens);
-      return successResponse({
-        accessToken: tokens.access_token,
-        expiresIn: tokens.expires_in,
-      });
+      if (sessionToken) {
+        return successResponse(await this.auth.resumeSession(sessionToken));
+      }
+      throw new UnauthorizedException('Not signed in');
     } catch (error) {
       // GhanaWorks unavailable (429, 5xx, down): keep the cookie for a retry.
       if (
@@ -231,7 +316,7 @@ export class AuthController {
         throw error;
       }
       // Logged out, disabled or not allowed (§3.3): end the session.
-      res.clearCookie(REFRESH_COOKIE.name, this.cookie(REFRESH_COOKIE, false));
+      this.clearSessionCookies(res);
       throw new UnauthorizedException('Session ended, please sign in again');
     }
   }
@@ -246,18 +331,55 @@ export class AuthController {
     return successResponse(await this.auth.me(auth));
   }
 
+  @Get('account')
+  @ApiOperation({
+    summary: "The user's GhanaWorks account details",
+    description:
+      'Name, email, phone, country, state and address, as GhanaWorks keeps ' +
+      'them (the social profile is GET /auth/me).',
+  })
+  @ApiSuccessResponse(AccountResponseDto)
+  @ApiErrorResponses(HttpStatus.UNAUTHORIZED, HttpStatus.SERVICE_UNAVAILABLE)
+  async account(
+    @CurrentAuth() auth: AuthContext,
+  ): Promise<ApiResponse<AccountResponseDto>> {
+    return successResponse(await this.auth.account(auth));
+  }
+
+  @Patch('account')
+  @ApiOperation({
+    summary: 'Edit the GhanaWorks account details',
+    description:
+      'Saved in GhanaWorks, so every portal sees the change. Send only the ' +
+      'fields to change. `403`: the session predates this feature, sign ' +
+      'out and in again.',
+  })
+  @ApiSuccessResponse(AccountResponseDto)
+  @ApiErrorResponses(
+    HttpStatus.BAD_REQUEST,
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
+  async updateAccount(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: UpdateAccountDto,
+  ): Promise<ApiResponse<AccountResponseDto>> {
+    return successResponse(await this.auth.updateAccount(auth, body));
+  }
+
   /** Logs out of the social app, GhanaWorks and every other portal. */
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Sign out everywhere (app, GhanaWorks, portals)' })
-  @ApiNoContentResponse({ description: 'Signed out; refresh cookie cleared' })
+  @ApiNoContentResponse({ description: 'Signed out; session cookies cleared' })
   @ApiErrorResponses(HttpStatus.UNAUTHORIZED)
   async logout(
     @CurrentAuth() auth: AuthContext,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
     await this.auth.logout(auth);
-    res.clearCookie(REFRESH_COOKIE.name, this.cookie(REFRESH_COOKIE, false));
+    this.clearSessionCookies(res);
   }
 
   /** GhanaWorks back-channel logout (§6), form-encoded `logout_token`. */
@@ -293,6 +415,21 @@ export class AuthController {
       tokens.refresh_token,
       this.cookie(REFRESH_COOKIE),
     );
+  }
+
+  /** Password sign-in; replaces a GhanaWorks (refresh token) session. */
+  private setSessionCookie(res: Response, session: SessionToken): void {
+    res.cookie(SESSION_COOKIE.name, session.accessToken, {
+      ...this.cookie(SESSION_COOKIE),
+      // Ends with the token.
+      maxAge: Math.min(session.expiresIn * 1000, SESSION_COOKIE.maxAgeMs),
+    });
+    res.clearCookie(REFRESH_COOKIE.name, this.cookie(REFRESH_COOKIE, false));
+  }
+
+  private clearSessionCookies(res: Response): void {
+    res.clearCookie(REFRESH_COOKIE.name, this.cookie(REFRESH_COOKIE, false));
+    res.clearCookie(SESSION_COOKIE.name, this.cookie(SESSION_COOKIE, false));
   }
 
   /**
@@ -344,11 +481,11 @@ export class AuthController {
   // Outside production the refresh cookie is SameSite=None (see
   // crossSiteRefresh); the CSRF guard's header check still applies.
   private cookie(
-    spec: typeof REFRESH_COOKIE | typeof OAUTH_COOKIE,
+    spec: typeof REFRESH_COOKIE | typeof SESSION_COOKIE | typeof OAUTH_COOKIE,
     withMaxAge = true,
   ): CookieOptions {
     const sameSite =
-      spec === REFRESH_COOKIE && this.crossSiteRefresh ? 'none' : spec.sameSite;
+      spec !== OAUTH_COOKIE && this.crossSiteRefresh ? 'none' : spec.sameSite;
     return {
       httpOnly: true,
       secure: this.secureCookies,

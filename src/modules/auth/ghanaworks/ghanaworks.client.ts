@@ -19,28 +19,91 @@ export interface GhanaWorksUser {
   last_name?: string | null;
   name: string;
   email?: string | null;
+  phone?: string | null;
   image_url?: string | null;
+  country_id?: number | null;
+  state_id?: number | null;
+  address?: string | null;
+  street_address?: string | null;
+  postal_code?: string | null;
   status: string;
+}
+
+/** Response of POST /api/v1/auth/login. There is no refresh token. */
+export interface PasswordLoginResult {
+  token_type: 'Bearer';
+  access_token: string;
+  /** ISO 8601; the token also ends on POST /api/v1/auth/logout. */
+  expires_at: string | null;
+  scopes: string[];
+  user: GhanaWorksUser;
+}
+
+/** Body of POST /api/v1/users (GhanaWorks' field names). */
+export interface CreateUserInput {
+  fname: string;
+  lname: string;
+  email: string;
+  phone: string;
+  country: number;
+  password: string;
+  password_confirmation: string;
+}
+
+/** Body of PATCH /api/v1/auth/me: only the fields to change. */
+export interface UpdateUserInput {
+  first_name?: string;
+  last_name?: string;
+  phone?: string;
+  country_id?: number;
+  state_id?: number | null;
+  street_address?: string | null;
+  postal_code?: string | null;
 }
 
 export interface VerifiedAccessToken {
   sub: string;
   /** Issued-at, seconds since epoch. */
   iat: number;
+  /** Expiry, seconds since epoch. */
+  exp: number;
+  /** Token id (Passport's access token id), if the token has one. */
+  jti?: string;
+  /** True when `aud` is this app's OAuth client (Authorization Code flow). */
+  ownClient: boolean;
+}
+
+/** What a GhanaWorks error body said, beyond the status. */
+export interface GhanaWorksErrorBody {
+  /** OAuth `error`, e.g. `invalid_grant`. */
+  code?: string;
+  /** Laravel's `message`, e.g. `Invalid email or password.` */
+  message?: string;
+  /** Laravel's 422 `errors`: field name -> messages. */
+  fieldErrors?: Record<string, string[]>;
 }
 
 /** A non-2xx answer from GhanaWorks. */
 export class GhanaWorksError extends Error {
+  /** OAuth `error` from the JSON body, e.g. `invalid_grant`. */
+  readonly code?: string;
+  /** GhanaWorks' own message, e.g. `Invalid email or password.` */
+  readonly detail?: string;
+  readonly fieldErrors?: Record<string, string[]>;
+
   constructor(
     readonly status: number,
     readonly endpoint: string,
-    /** OAuth `error` from the JSON body, e.g. `invalid_grant`. */
-    readonly code?: string,
+    body: GhanaWorksErrorBody | string = {},
   ) {
+    const parsed = typeof body === 'string' ? { code: body } : body;
     super(
-      `GhanaWorks ${endpoint} responded ${status}${code ? ` (${code})` : ''}`,
+      `GhanaWorks ${endpoint} responded ${status}${parsed.code ? ` (${parsed.code})` : ''}`,
     );
     this.name = 'GhanaWorksError';
+    this.code = parsed.code;
+    this.detail = parsed.message;
+    this.fieldErrors = parsed.fieldErrors;
   }
 
   /**
@@ -49,6 +112,11 @@ export class GhanaWorksError extends Error {
    */
   get isRejection(): boolean {
     return this.status === 400 || this.status === 401;
+  }
+
+  /** 429, 5xx or unreachable: GhanaWorks can't answer right now. */
+  get isUnavailable(): boolean {
+    return this.status === 0 || this.status === 429 || this.status >= 500;
   }
 }
 
@@ -61,11 +129,14 @@ const BACKCHANNEL_LOGOUT_EVENT =
   'http://schemas.openid.net/event/backchannel-logout';
 const CLOCK_TOLERANCE_SECONDS = 30;
 const TIMEOUT_MS = 10_000;
+/** Renew the client_credentials token this long before it expires. */
+const SERVER_TOKEN_MARGIN_MS = 60_000;
 
 /**
  * GhanaWorks SSO (OAuth 2.0 Authorization Code + PKCE), as described in
- * GhanaWorks' "SSO Integration" guide. This API is a confidential client:
- * the client secret never leaves the server.
+ * GhanaWorks' "SSO Integration" guide, plus its first-party API: email +
+ * password login and server-to-server user creation. This API is a
+ * confidential client: the client secret never leaves the server.
  */
 @Injectable()
 export class GhanaWorksClient {
@@ -75,6 +146,8 @@ export class GhanaWorksClient {
   private readonly redirectUri: string;
   private readonly scopes: string;
   private readonly jwks: ReturnType<typeof createRemoteJWKSet>;
+  /** Server-to-server token (scope users.create), reused until it expires. */
+  private serverToken?: { value: string; expiresAt: number };
 
   constructor(config: ConfigService<EnvironmentVariables, true>) {
     this.baseUrl = config
@@ -138,7 +211,26 @@ export class GhanaWorksClient {
     return (await response.json()) as GhanaWorksUser;
   }
 
-  /** §3.5 - logs the user out of GhanaWorks and every portal. */
+  /** PATCH /api/v1/auth/me (scope `profile.write`); returns the new profile. */
+  async updateMe(
+    accessToken: string,
+    changes: UpdateUserInput,
+  ): Promise<GhanaWorksUser> {
+    const response = await this.request('/api/v1/auth/me', {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(changes),
+    });
+    return (await response.json()) as GhanaWorksUser;
+  }
+
+  /**
+   * §3.5 - logs the user out of GhanaWorks and every portal: GhanaWorks
+   * revokes all of the user's tokens and sends back-channel logouts.
+   */
   async logout(accessToken: string): Promise<void> {
     await this.request('/api/v1/auth/logout', {
       method: 'POST',
@@ -146,15 +238,67 @@ export class GhanaWorksClient {
     });
   }
 
-  /** §4 - signature (JWKS), RS256, expiry and `aud` = our client id. */
+  /**
+   * POST /api/v1/auth/login: email + password sign-in for first-party apps.
+   * The token lasts 30 days, has no refresh token and is not issued to our
+   * OAuth client (its `aud` is GhanaWorks' "API login" client).
+   */
+  async passwordLogin(
+    email: string,
+    password: string,
+  ): Promise<PasswordLoginResult> {
+    const response = await this.request('/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    return (await response.json()) as PasswordLoginResult;
+  }
+
+  /**
+   * POST /api/v1/users: creates a normal, active user account, server to
+   * server (client_credentials token with scope `users.create`).
+   */
+  async createUser(input: CreateUserInput): Promise<{ id: number }> {
+    const token = await this.getServerToken();
+    try {
+      const response = await this.request('/api/v1/users', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(input),
+      });
+      return (await response.json()) as { id: number };
+    } catch (error) {
+      if (error instanceof GhanaWorksError && error.status === 401) {
+        // Revoked, or the secret changed: fetch a new token next time.
+        this.serverToken = undefined;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Signature (JWKS), RS256 and expiry of a GhanaWorks user token.
+   * `ownClient` says whether it was issued to this app's OAuth client; any
+   * other token must be checked further by the caller.
+   */
   async verifyAccessToken(token: string): Promise<VerifiedAccessToken> {
     const { payload } = await jwtVerify(token, this.jwks, {
       algorithms: ['RS256'],
-      audience: this.clientId,
       clockTolerance: CLOCK_TOLERANCE_SECONDS,
       requiredClaims: ['sub', 'iat', 'exp'],
     });
-    return { sub: String(payload.sub), iat: payload.iat! };
+    const audience = ([] as string[]).concat(payload.aud ?? []);
+    return {
+      sub: String(payload.sub),
+      iat: payload.iat!,
+      exp: payload.exp!,
+      ...(typeof payload.jti === 'string' ? { jti: payload.jti } : {}),
+      ownClient: audience.includes(this.clientId),
+    };
   }
 
   /** §6 - returns the user id to log out. */
@@ -175,6 +319,22 @@ export class GhanaWorksClient {
       throw new Error('Not a back-channel logout token');
     }
     return String(payload.sub);
+  }
+
+  /** A client_credentials token with scope `users.create`, cached. */
+  private async getServerToken(): Promise<string> {
+    if (this.serverToken && this.serverToken.expiresAt > Date.now()) {
+      return this.serverToken.value;
+    }
+    const tokens = await this.token({
+      grant_type: 'client_credentials',
+      scope: 'users.create',
+    });
+    this.serverToken = {
+      value: tokens.access_token,
+      expiresAt: Date.now() + tokens.expires_in * 1000 - SERVER_TOKEN_MARGIN_MS,
+    };
+    return tokens.access_token;
   }
 
   private async token(params: Record<string, string>): Promise<TokenSet> {
@@ -209,19 +369,35 @@ export class GhanaWorksClient {
       throw new GhanaWorksError(
         response.status,
         path,
-        await errorCode(response),
+        await errorBody(response),
       );
     }
     return response;
   }
 }
 
-/** The `error` field of a GhanaWorks JSON error body, if any. */
-async function errorCode(response: Response): Promise<string | undefined> {
+/** The useful parts of a GhanaWorks JSON error body, if any. */
+async function errorBody(response: Response): Promise<GhanaWorksErrorBody> {
+  let body: unknown;
   try {
-    const body = (await response.json()) as { error?: unknown };
-    return typeof body?.error === 'string' ? body.error : undefined;
+    body = await response.json();
   } catch {
-    return undefined;
+    return {};
   }
+  if (!body || typeof body !== 'object') {
+    return {};
+  }
+  const { error, message, errors } = body as Record<string, unknown>;
+  const parsed: GhanaWorksErrorBody = {};
+  if (typeof error === 'string') parsed.code = error;
+  if (typeof message === 'string') parsed.message = message;
+  if (errors && typeof errors === 'object') {
+    parsed.fieldErrors = {};
+    for (const [field, messages] of Object.entries(errors)) {
+      parsed.fieldErrors[field] = ([] as unknown[])
+        .concat(messages)
+        .map((item) => String(item));
+    }
+  }
+  return parsed;
 }

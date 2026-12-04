@@ -6,6 +6,7 @@ export * from './comment.repository.js';
 export * from './feed-snapshot.repository.js';
 export * from './follow.repository.js';
 export * from './like.repository.js';
+export * from './login-session.repository.js';
 export * from './media.repository.js';
 export * from './notification.repository.js';
 export * from './post.repository.js';

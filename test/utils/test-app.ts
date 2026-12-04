@@ -67,6 +67,7 @@ export async function startTestApp(
     GHANAWORKS_SCOPES: '',
     FRONTEND_URL,
     THROTTLE_LIMIT: '10000',
+    AUTH_THROTTLE_LIMIT: '10000',
     DEV_SHOW_TOKENS: '',
     COOKIE_SECURE: 'true',
     TRUST_PROXY_HOPS: '0',

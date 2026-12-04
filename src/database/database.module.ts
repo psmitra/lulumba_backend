@@ -7,6 +7,7 @@ import { CommentRepository } from './repositories/comment.repository.js';
 import { FeedSnapshotRepository } from './repositories/feed-snapshot.repository.js';
 import { FollowRepository } from './repositories/follow.repository.js';
 import { LikeRepository } from './repositories/like.repository.js';
+import { LoginSessionRepository } from './repositories/login-session.repository.js';
 import { MediaRepository } from './repositories/media.repository.js';
 import { NotificationRepository } from './repositories/notification.repository.js';
 import { PostRepository } from './repositories/post.repository.js';
@@ -27,6 +28,10 @@ import {
 } from './schemas/feed-snapshot.schema.js';
 import { Follow, FollowSchema } from './schemas/follow.schema.js';
 import { Like, LikeSchema } from './schemas/like.schema.js';
+import {
+  LoginSession,
+  LoginSessionSchema,
+} from './schemas/login-session.schema.js';
 import { Media, MediaSchema } from './schemas/media.schema.js';
 import {
   Notification,
@@ -49,6 +54,7 @@ const repositories = [
   FeedSnapshotRepository,
   FollowRepository,
   LikeRepository,
+  LoginSessionRepository,
   MediaRepository,
   NotificationRepository,
   PostRepository,
@@ -72,6 +78,7 @@ const repositories = [
       { name: FeedSnapshot.name, schema: FeedSnapshotSchema },
       { name: Follow.name, schema: FollowSchema },
       { name: Like.name, schema: LikeSchema },
+      { name: LoginSession.name, schema: LoginSessionSchema },
       { name: Media.name, schema: MediaSchema },
       { name: Notification.name, schema: NotificationSchema },
       { name: Post.name, schema: PostSchema },

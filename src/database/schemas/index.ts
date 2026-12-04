@@ -5,6 +5,7 @@ export * from './comment.schema.js';
 export * from './feed-snapshot.schema.js';
 export * from './follow.schema.js';
 export * from './like.schema.js';
+export * from './login-session.schema.js';
 export * from './media.schema.js';
 export * from './notification.schema.js';
 export * from './post.schema.js';
