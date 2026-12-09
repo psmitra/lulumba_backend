@@ -7,6 +7,7 @@ import type { EnvironmentVariables } from '@common/config/env.validation.js';
 import { StorageService } from '@common/services/storage.service.js';
 import { StorageError } from '@common/storage/storage.errors.js';
 import { ALLOWED_MIME_TYPES } from '@common/storage/storage.types.js';
+import { CommentRepository } from '@database/repositories/comment.repository.js';
 import { MediaRepository } from '@database/repositories/media.repository.js';
 import { PostRepository } from '@database/repositories/post.repository.js';
 import { PostsService } from '@modules/posts/service/posts.service.js';
@@ -54,6 +55,7 @@ export class MediaService {
   constructor(
     private readonly media: MediaRepository,
     private readonly posts: PostRepository,
+    private readonly comments: CommentRepository,
     private readonly postsService: PostsService,
     private readonly storage: StorageService,
     private readonly watermarks: WatermarkService,
@@ -209,6 +211,11 @@ export class MediaService {
     if (await this.posts.isMediaAttachedElsewhere([media.id])) {
       throw new ConflictException(
         'This media is used by a post; remove it from the post first',
+      );
+    }
+    if (await this.comments.isMediaUsed(media.id)) {
+      throw new ConflictException(
+        'This GIF is on a comment; delete the comment or change its GIF first',
       );
     }
     // Generated files (watermarked copy, renditions) go with their original.

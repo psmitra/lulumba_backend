@@ -1,9 +1,9 @@
 import type { CommentEntity } from '@app-types/comment.types.js';
-import { Comment } from '@database/schemas/comment.schema.js';
+import { Comment, type CommentGif } from '@database/schemas/comment.schema.js';
 import { isValidObjectId } from '@common/utils/object-id.util.js';
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import type { Model } from 'mongoose';
+import { Types, type Model } from 'mongoose';
 import {
   BaseCrudRepository,
   toPlainEntity,
@@ -53,15 +53,32 @@ export class CommentRepository extends BaseCrudRepository<
     return (await this.findById(id))?.likesCount ?? 0;
   }
 
-  /** Author-only edit of an active comment or reply. */
-  updateBody(
+  /**
+   * Author-only edit of an active comment or reply: its text, its GIF, or
+   * both. `gif: null` removes the GIF; an omitted field is kept.
+   */
+  updateContent(
     id: string,
     authorId: string,
-    body: string,
+    changes: { body?: string; gif?: CommentGif | null },
   ): Promise<CommentEntity | null> {
+    const set: Record<string, unknown> = { editedAt: new Date() };
+    if (changes.body !== undefined) set.body = changes.body;
+    if (changes.gif !== undefined) set.gif = changes.gif;
     return this.findOneAndUpdateWhere(
       { _id: id, authorId, deletedAt: null },
-      { $set: { body, editedAt: new Date() } },
+      { $set: set },
+    );
+  }
+
+  /** An active comment or reply shows this uploaded GIF. */
+  async isMediaUsed(mediaId: string): Promise<boolean> {
+    if (!isValidObjectId(mediaId)) return false;
+    return (
+      (await this.model.exists({
+        'gif.mediaId': new Types.ObjectId(mediaId),
+        deletedAt: null,
+      })) !== null
     );
   }
 

@@ -6,6 +6,7 @@ import type { Connection } from 'mongoose';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { CLIENT_ID, CLIENT_SECRET, FakeGhanaWorks } from './fake-ghanaworks.js';
+import { FakeGiphy, GIPHY_API_KEY } from './fake-giphy.js';
 import { MemoryStorageProvider } from './memory-storage.js';
 
 export const FRONTEND_URL = 'https://social.example.test';
@@ -23,6 +24,7 @@ export interface TestApp {
   http: App;
   connection: Connection;
   ghanaWorks: FakeGhanaWorks;
+  giphy: FakeGiphy;
   /** Replaces the FTP provider, so uploads never leave the process. */
   storage: MemoryStorageProvider;
   /** A fresh GhanaWorks user with a unique id. */
@@ -51,6 +53,8 @@ export async function startTestApp(
   const ghanaWorks = new FakeGhanaWorks();
   await ghanaWorks.start();
   ghanaWorks.redirectUri = REDIRECT_URI;
+  const giphy = new FakeGiphy();
+  await giphy.start();
 
   // Set before AppModule loads. Empty values stop a developer's .env from
   // leaking in: dotenv never overrides variables that already exist.
@@ -95,6 +99,9 @@ export async function startTestApp(
     WATERMARK_CONCURRENCY: '1',
     WATERMARK_TIMEOUT_MINUTES: '30',
     WATERMARK_MAX_ATTEMPTS: '3',
+    GIPHY_API_KEY,
+    GIPHY_API_URL: giphy.baseUrl,
+    GIPHY_RATING: 'pg-13',
     ...envOverrides,
   });
 
@@ -200,12 +207,14 @@ export async function startTestApp(
     http,
     connection,
     ghanaWorks,
+    giphy,
     storage,
     newUser,
     signIn,
     stop: async () => {
       await app.close();
       await ghanaWorks.stop();
+      await giphy.stop();
       await mongo.stop();
     },
   };

@@ -195,7 +195,7 @@ export class MediaController {
   @Delete(':mediaId')
   @ApiOperation({
     summary: 'Delete an unattached upload',
-    description: 'Fails with 409 while a post shows it.',
+    description: 'Fails with 409 while a post or a comment GIF shows it.',
   })
   @ApiParam({ name: 'mediaId', example: '665f1c2e8b3a4d0012ab34cd' })
   @ApiSuccessResponse(DeleteMediaResponseDto)

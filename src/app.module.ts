@@ -11,6 +11,7 @@ import { JwtAuthGuard } from '@modules/auth/guards/jwt-auth.guard.js';
 import { BookmarksModule } from '@modules/bookmarks/bookmarks.module.js';
 import { CommentsModule } from '@modules/comments/comments.module.js';
 import { FeedModule } from '@modules/feed/feed.module.js';
+import { GifsModule } from '@modules/gifs/gifs.module.js';
 import { LikesModule } from '@modules/likes/likes.module.js';
 import { MediaModule } from '@modules/media/media.module.js';
 import { NotificationsModule } from '@modules/notifications/notifications.module.js';
@@ -63,6 +64,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     MediaModule,
     LikesModule,
     CommentsModule,
+    GifsModule,
     SharesModule,
     BookmarksModule,
     FeedModule,

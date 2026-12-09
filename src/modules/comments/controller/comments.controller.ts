@@ -34,7 +34,7 @@ import {
 import { LikeStateDto } from '@modules/likes/dto/like-response.dto.js';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import {
-  CommentBodyDto,
+  CommentContentDto,
   CreateCommentDto,
   ListCommentsQueryDto,
 } from '../dto/comment-input.dto.js';
@@ -47,6 +47,14 @@ import { CommentsService } from '../service/comments.service.js';
 
 const EXAMPLE_ID = '665f1c2e8b3a4d0012ab34cd';
 const DELETED = { deleted: true as const };
+const GIF_NOTE =
+  'Needs `body`, `gif` or both. `gif` is `{ giphyId }` from GET ' +
+  '/gifs/search or /gifs/trending, or `{ mediaId }` of your own .gif ' +
+  'uploaded with POST /media/uploads. 503 when a GIPHY GIF is sent while ' +
+  'GIF search is off or GIPHY is down.';
+const EDIT_NOTE =
+  'Send only what changes: `body`, `gif` (null removes it) or both. ' +
+  'It must still have text or a GIF.';
 
 /** Comments on a post: /posts/{postId}/comments */
 @ApiTags('comments')
@@ -61,21 +69,19 @@ export class PostCommentsController {
   constructor(private readonly comments: CommentsService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Comment on a post' })
+  @ApiOperation({
+    summary: 'Comment on a post',
+    description: GIF_NOTE,
+  })
   @ApiSuccessResponse(CommentResponseDto, { status: HttpStatus.CREATED })
-  @ApiErrorResponses(HttpStatus.UNAUTHORIZED)
+  @ApiErrorResponses(HttpStatus.UNAUTHORIZED, HttpStatus.SERVICE_UNAVAILABLE)
   async create(
     @CurrentAuth() auth: AuthContext,
     @Param('postId', ParseObjectIdPipe) postId: string,
-    @Body() { body, mentions }: CreateCommentDto,
+    @Body() input: CreateCommentDto,
   ): Promise<ApiResponse<CommentResponseDto>> {
     return successResponse(
-      await this.comments.createComment(
-        postId,
-        auth.externalUserId,
-        body,
-        mentions,
-      ),
+      await this.comments.createComment(postId, auth.externalUserId, input),
       'Comment added',
     );
   }
@@ -116,16 +122,20 @@ export class CommentsController {
   constructor(private readonly comments: CommentsService) {}
 
   @Patch()
-  @ApiOperation({ summary: 'Edit your comment' })
+  @ApiOperation({ summary: 'Edit your comment', description: EDIT_NOTE })
   @ApiSuccessResponse(CommentResponseDto)
-  @ApiErrorResponses(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)
+  @ApiErrorResponses(
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
   async update(
     @CurrentAuth() auth: AuthContext,
     @Param('commentId', ParseObjectIdPipe) commentId: string,
-    @Body() { body }: CommentBodyDto,
+    @Body() input: CommentContentDto,
   ): Promise<ApiResponse<CommentResponseDto>> {
     return successResponse(
-      await this.comments.updateComment(commentId, auth.externalUserId, body),
+      await this.comments.updateComment(commentId, auth.externalUserId, input),
       'Comment updated',
     );
   }
@@ -179,21 +189,23 @@ export class CommentsController {
   }
 
   @Post('replies')
-  @ApiOperation({ summary: 'Reply to a comment (one level deep)' })
+  @ApiOperation({
+    summary: 'Reply to a comment (one level deep)',
+    description: GIF_NOTE,
+  })
   @ApiSuccessResponse(ReplyResponseDto, { status: HttpStatus.CREATED })
-  @ApiErrorResponses(HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN)
+  @ApiErrorResponses(
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
   async reply(
     @CurrentAuth() auth: AuthContext,
     @Param('commentId', ParseObjectIdPipe) commentId: string,
-    @Body() { body, mentions }: CreateCommentDto,
+    @Body() input: CreateCommentDto,
   ): Promise<ApiResponse<ReplyResponseDto>> {
     return successResponse(
-      await this.comments.createReply(
-        commentId,
-        auth.externalUserId,
-        body,
-        mentions,
-      ),
+      await this.comments.createReply(commentId, auth.externalUserId, input),
       'Reply added',
     );
   }
@@ -231,15 +243,16 @@ export class RepliesController {
   constructor(private readonly comments: CommentsService) {}
 
   @Patch()
-  @ApiOperation({ summary: 'Edit your reply' })
+  @ApiOperation({ summary: 'Edit your reply', description: EDIT_NOTE })
   @ApiSuccessResponse(ReplyResponseDto)
+  @ApiErrorResponses(HttpStatus.SERVICE_UNAVAILABLE)
   async update(
     @CurrentAuth() auth: AuthContext,
     @Param('replyId', ParseObjectIdPipe) replyId: string,
-    @Body() { body }: CommentBodyDto,
+    @Body() input: CommentContentDto,
   ): Promise<ApiResponse<ReplyResponseDto>> {
     return successResponse(
-      await this.comments.updateReply(replyId, auth.externalUserId, body),
+      await this.comments.updateReply(replyId, auth.externalUserId, input),
       'Reply updated',
     );
   }

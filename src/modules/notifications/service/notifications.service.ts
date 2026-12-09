@@ -93,7 +93,7 @@ export class NotificationsService {
       type: NotificationType.PostComment,
       postId: post.id,
       commentId: comment.id,
-      text: comment.body,
+      text: commentText(comment),
     });
   }
 
@@ -109,7 +109,7 @@ export class NotificationsService {
       postId: parent.postId.toString(),
       commentId: parent.id,
       replyId: reply.id,
-      text: reply.body,
+      text: commentText(reply),
     });
   }
 
@@ -123,7 +123,7 @@ export class NotificationsService {
       postId: item.postId.toString(),
       commentId: isReply ? item.parentId!.toString() : item.id,
       replyId: isReply ? item.id : undefined,
-      text: item.body,
+      text: commentText(item),
       onceFor: item.id,
     });
   }
@@ -306,6 +306,11 @@ export class NotificationsService {
 
 function objectId(id: string | undefined): Types.ObjectId | undefined {
   return id ? new Types.ObjectId(id) : undefined;
+}
+
+/** A comment's text for the preview; "GIF" when it is only a GIF. */
+function commentText(item: CommentEntity): string {
+  return item.body || (item.gif ? 'GIF' : '');
 }
 
 function snippet(text: string | undefined): string | undefined {

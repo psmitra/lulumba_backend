@@ -2,6 +2,7 @@ import { plainToInstance, Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   isIP,
   IsNotEmpty,
@@ -19,6 +20,10 @@ import { AppLogLevel } from '../enums/log-level.enum.js';
 import { StorageDriver } from '../enums/storage-driver.enum.js';
 
 const URL_OPTIONS = { require_tld: false, require_protocol: true };
+
+/** GIPHY content ratings, mildest first. */
+export const GIPHY_RATINGS = ['g', 'pg', 'pg-13', 'r'] as const;
+export type GiphyRating = (typeof GIPHY_RATINGS)[number];
 
 // The user-login scopes granted in GhanaWorks' Social app hand-off, plus
 // profile.write for PATCH /auth/account.
@@ -230,6 +235,24 @@ export class EnvironmentVariables {
   @Min(1)
   @Max(10)
   WATERMARK_MAX_ATTEMPTS: number = 3;
+
+  // ---- GIFs in comments (GIPHY search) ------------------------------------
+
+  // API key from https://developers.giphy.com (a production key: beta keys
+  // allow 100 calls an hour). Empty: GIF search is off; uploaded GIFs still
+  // work in comments.
+  @Transform(({ value }) => emptyToUndefined(value) ?? '')
+  @IsString()
+  GIPHY_API_KEY: string = '';
+
+  @Transform(({ value }) => emptyToUndefined(value) ?? 'https://api.giphy.com')
+  @IsUrl(URL_OPTIONS)
+  GIPHY_API_URL: string = 'https://api.giphy.com';
+
+  // Highest content rating shown and accepted: g, pg, pg-13 or r.
+  @Transform(({ value }) => emptyToUndefined(value) ?? 'pg-13')
+  @IsIn(GIPHY_RATINGS)
+  GIPHY_RATING: GiphyRating = 'pg-13';
 
   // Development only: after the GhanaWorks login, /auth/callback shows the
   // access and refresh tokens as JSON instead of redirecting to FRONTEND_URL,

@@ -1,3 +1,4 @@
+import { GifDto } from '@modules/gifs/dto/gif.dto.js';
 import { ProfileSummaryDto } from '@modules/profiles/dto/profile-summary.dto.js';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -18,9 +19,14 @@ export class CommentResponseDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    description: 'Null on a deleted comment kept for its replies',
+    description:
+      'Empty when the comment is only a GIF; null on a deleted comment ' +
+      'kept for its replies',
   })
   body: string | null;
+
+  @ApiProperty({ type: GifDto, nullable: true })
+  gif: GifDto | null;
 
   @ApiProperty({ description: 'Fetch them from GET /comments/{id}/replies' })
   repliesCount: number;
@@ -59,8 +65,11 @@ export class ReplyResponseDto {
   @ApiProperty({ type: ProfileSummaryDto })
   user: ProfileSummaryDto;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Empty when the reply is only a GIF' })
   body: string;
+
+  @ApiProperty({ type: GifDto, nullable: true })
+  gif: GifDto | null;
 
   @ApiProperty({ example: 3 })
   likesCount: number;

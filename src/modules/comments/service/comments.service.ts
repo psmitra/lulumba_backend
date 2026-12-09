@@ -9,7 +9,8 @@ import { CommentLikeRepository } from '@database/repositories/comment-like.repos
 import { CommentRepository } from '@database/repositories/comment.repository.js';
 import type { LikeStateDto } from '@modules/likes/dto/like-response.dto.js';
 import { PostRepository } from '@database/repositories/post.repository.js';
-import type { Comment } from '@database/schemas/comment.schema.js';
+import type { Comment, CommentGif } from '@database/schemas/comment.schema.js';
+import { GifsService } from '@modules/gifs/service/gifs.service.js';
 import { NotificationsService } from '@modules/notifications/service/notifications.service.js';
 import { PostsService } from '@modules/posts/service/posts.service.js';
 import { ProfileSummaryDto } from '@modules/profiles/dto/profile-summary.dto.js';
@@ -23,6 +24,8 @@ import {
 import { Types, type QueryFilter } from 'mongoose';
 import {
   CommentSort,
+  type CommentContentDto,
+  type CreateCommentDto,
   type ListCommentsQueryDto,
 } from '../dto/comment-input.dto.js';
 import type {
@@ -50,6 +53,7 @@ export class CommentsService {
     private readonly postsService: PostsService,
     private readonly profiles: ProfilesService,
     private readonly notifications: NotificationsService,
+    private readonly gifs: GifsService,
   ) {}
 
   // ---- Comments ---------------------------------------------------------
@@ -57,21 +61,22 @@ export class CommentsService {
   async createComment(
     postId: string,
     authorId: string,
-    body: string,
-    mentions?: string[],
+    input: CreateCommentDto,
   ): Promise<CommentResponseDto> {
     const post = await this.visiblePost(postId, authorId);
+    const { body, gif } = await this.newContent(input, authorId);
     const comment = await this.comments.create({
       postId: new Types.ObjectId(post.id),
       parentId: null,
       authorId,
       body,
+      gif,
     });
     await this.posts.adjustCounter(post.id, 'commentsCount', 1);
     await this.notifications.commented(authorId, post, comment);
     await this.notifications.mentioned(
       authorId,
-      mentions,
+      input.mentions,
       { postId: post.id, commentId: comment.id, text: body },
       (userId) => this.postsService.canView(post, userId),
       // The post's author already gets a "commented" notification.
@@ -115,11 +120,9 @@ export class CommentsService {
   async updateComment(
     commentId: string,
     callerId: string,
-    body: string,
+    input: CommentContentDto,
   ): Promise<CommentResponseDto> {
-    await this.ownItem(commentId, callerId, 'comment');
-    const updated = await this.comments.updateBody(commentId, callerId, body);
-    if (!updated) throw new NotFoundException('Comment not found');
+    const updated = await this.edit(commentId, callerId, 'comment', input);
     return this.presentOneComment(updated, callerId);
   }
 
@@ -140,8 +143,7 @@ export class CommentsService {
   async createReply(
     commentId: string,
     authorId: string,
-    body: string,
-    mentions?: string[],
+    input: CreateCommentDto,
   ): Promise<ReplyResponseDto> {
     const parent = await this.comments.findActiveById(commentId);
     if (!parent) {
@@ -157,11 +159,13 @@ export class CommentsService {
       throw new ForbiddenException('You cannot reply to this comment');
     }
 
+    const { body, gif } = await this.newContent(input, authorId);
     const reply = await this.comments.create({
       postId: new Types.ObjectId(post.id),
       parentId: new Types.ObjectId(parent.id),
       authorId,
       body,
+      gif,
     });
     await Promise.all([
       this.comments.incrementReplies(parent.id, 1),
@@ -170,7 +174,7 @@ export class CommentsService {
     await this.notifications.replied(authorId, parent, reply);
     await this.notifications.mentioned(
       authorId,
-      mentions,
+      input.mentions,
       {
         postId: post.id,
         commentId: parent.id,
@@ -224,11 +228,9 @@ export class CommentsService {
   async updateReply(
     replyId: string,
     callerId: string,
-    body: string,
+    input: CommentContentDto,
   ): Promise<ReplyResponseDto> {
-    await this.ownItem(replyId, callerId, 'reply');
-    const updated = await this.comments.updateBody(replyId, callerId, body);
-    if (!updated) throw new NotFoundException('Reply not found');
+    const updated = await this.edit(replyId, callerId, 'reply', input);
     return this.presentOneReply(updated, callerId);
   }
 
@@ -293,6 +295,53 @@ export class CommentsService {
   }
 
   // ---- Helpers ----------------------------------------------------------
+
+  /** Text and GIF of a new comment or reply: at least one of them. */
+  private async newContent(
+    input: CommentContentDto,
+    authorId: string,
+  ): Promise<{ body: string; gif: CommentGif | null }> {
+    const body = input.body ?? '';
+    const gif = input.gif ? await this.gifs.resolve(input.gif, authorId) : null;
+    if (!body && !gif) {
+      throw new BadRequestException('Write something or add a GIF');
+    }
+    return { body, gif };
+  }
+
+  /**
+   * The author's edit: only the fields sent change (`gif: null` removes
+   * the GIF), and the result still needs text or a GIF.
+   */
+  private async edit(
+    id: string,
+    callerId: string,
+    kind: 'comment' | 'reply',
+    input: CommentContentDto,
+  ): Promise<CommentEntity> {
+    const item = await this.ownItem(id, callerId, kind);
+    if (input.body === undefined && input.gif === undefined) {
+      throw new BadRequestException('Send body, gif or both');
+    }
+    const gif =
+      input.gif === undefined || input.gif === null
+        ? input.gif
+        : await this.gifs.resolve(input.gif, callerId);
+    const body = input.body ?? item.body ?? '';
+    if (!body && !(gif === undefined ? item.gif : gif)) {
+      throw new BadRequestException('Write something or add a GIF');
+    }
+    const updated = await this.comments.updateContent(id, callerId, {
+      body: input.body,
+      gif,
+    });
+    if (!updated) {
+      throw new NotFoundException(
+        `${kind === 'comment' ? 'Comment' : 'Reply'} not found`,
+      );
+    }
+    return updated;
+  }
 
   /** An active comment (or reply); the wrong kind for the route is 404. */
   private async activeItem(
@@ -384,7 +433,8 @@ export class CommentsService {
         postId: comment.postId.toString(),
         user:
           isDeleted || !author ? null : ProfileSummaryDto.fromEntity(author),
-        body: isDeleted ? null : comment.body,
+        body: isDeleted ? null : (comment.body ?? ''),
+        gif: isDeleted ? null : this.gifs.present(comment.gif),
         repliesCount: comment.repliesCount,
         // A "[deleted]" marker shows no likes.
         likesCount: isDeleted ? 0 : (comment.likesCount ?? 0),
@@ -415,7 +465,8 @@ export class CommentsService {
         commentId: reply.parentId!.toString(),
         postId: reply.postId.toString(),
         user: ProfileSummaryDto.fromEntity(author),
-        body: reply.body,
+        body: reply.body ?? '',
+        gif: this.gifs.present(reply.gif),
         likesCount: reply.likesCount ?? 0,
         isLiked: liked.has(reply.id),
         isEdited: !!reply.editedAt,

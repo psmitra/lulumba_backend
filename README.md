@@ -125,6 +125,12 @@ Uploads stay the main file. In the background, a worker using FFmpeg (installed 
 
 The watermark is the logo (`WATERMARK_LOGO_PATH`) and the creator's @username. Copies don't count toward the storage quota, can't be attached to posts, and are deleted with their original. `WATERMARK_ENABLED` and `VIDEO_RENDITIONS_ENABLED` turn each kind off. `WATERMARK_WORKER_ENABLED=false` only queues jobs, for API servers when a separate process runs the worker. Videos uploaded before renditions existed have none until they are backfilled. The FFmpeg in Debian may not decode HEIC, AVIF or JXL photos; their jobs fail and the photo is shown without a watermarked copy.
 
+## GIFs in comments (GIPHY)
+
+Comments and replies take text, a GIF or both. The GIF is either picked from GIPHY through `GET /api/v1/gifs/search` and `/gifs/trending` (sent as `gif: { giphyId }`), or the user's own `.gif` uploaded with `POST /media/uploads` (sent as `gif: { mediaId }`). The server looks the GIF up itself and stores its URLs; clients never send URLs. An uploaded GIF can't be deleted while a comment shows it.
+
+Set `GIPHY_API_KEY` to a **production** key from [developers.giphy.com](https://developers.giphy.com) (beta keys allow 100 calls an hour). `GIPHY_RATING` (default `pg-13`) is the highest rating searched and accepted. Without a key, GIF search and GIPHY GIFs answer `503`; uploaded GIFs still work. Search results are cached for 10 minutes per server. GIPHY requires the app to show "Powered by GIPHY" with the picker.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
