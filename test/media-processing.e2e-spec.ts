@@ -180,6 +180,18 @@ describe.skipIf(!hasFfmpeg)('media processing worker', () => {
     }
     // The original is still the main file.
     expect(media.body.data.fileUrl).not.toBe(qualities[1].url);
+
+    // The preview frame, made first: a small JPEG of at most 720px.
+    const thumbnailUrl = media.body.data.thumbnailUrl as string;
+    expect(thumbnailUrl).toMatch(
+      /^https:\/\/cdn\.example\.test\/media\/thumbnails\/.+\.jpg$/,
+    );
+    const thumbnail = await storedCopy(thumbnailUrl, 'thumbnail.jpg');
+    expect(thumbnail.mimeType).toBe('image/jpeg');
+    expect(await probeImage(ffprobe, thumbnail.path)).toEqual({
+      width: 720,
+      height: 404,
+    });
   }, 150_000);
 
   it('makes an upright watermarked JPEG of a sideways phone photo', async () => {

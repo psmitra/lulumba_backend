@@ -44,6 +44,11 @@ import {
   renditionFileName,
 } from './renditions.js';
 import {
+  buildThumbnailArgs,
+  THUMBNAIL_MAX_SIDE,
+  thumbnailSeekSeconds,
+} from './thumbnail.js';
+import {
   buildImageWatermarkArgs,
   buildWatermarkArgs,
   watermarkedFileName,
@@ -92,6 +97,7 @@ const SOURCE_TYPE: Record<VideoJobType, MediaType> = {
   [VideoJobType.Watermark]: MediaType.Video,
   [VideoJobType.Renditions]: MediaType.Video,
   [VideoJobType.ImageWatermark]: MediaType.Image,
+  [VideoJobType.Thumbnail]: MediaType.Video,
 };
 
 /** A failed try; `retry` says whether trying again can help. */
@@ -112,12 +118,14 @@ class JobFailure extends Error {
  *   watermark");
  * - `renditions`: clean 360p / 480p / 720p MP4s of a video, up to its own
  *   size, for slower connections;
- * - `image_watermark`: watermarked JPEG of a photo, at most 1080px.
+ * - `image_watermark`: watermarked JPEG of a photo, at most 1080px;
+ * - `thumbnail`: JPEG preview of a video, at most 720px, stored as the
+ *   video's own `thumbnailKey`.
  *
  * Jobs live in MongoDB (`video_processing_jobs`), so they survive restarts,
  * and claiming is atomic, so several API instances can each run a worker
- * without doing the same job twice. The original is never changed: every
- * result is a new `media` record (`sourceMediaId` = the original).
+ * without doing the same job twice. The original file is never changed:
+ * every copy is a new `media` record (`sourceMediaId` = the original).
  */
 @Injectable()
 export class MediaProcessingWorker
@@ -153,7 +161,8 @@ export class MediaProcessingWorker
     this.enabled =
       config.get('WATERMARK_WORKER_ENABLED', { infer: true }) &&
       (config.get('WATERMARK_ENABLED', { infer: true }) ||
-        config.get('VIDEO_RENDITIONS_ENABLED', { infer: true }));
+        config.get('VIDEO_RENDITIONS_ENABLED', { infer: true }) ||
+        config.get('VIDEO_THUMBNAILS_ENABLED', { infer: true }));
     this.ffmpeg = config.get('FFMPEG_PATH', { infer: true });
     this.ffprobe = config.get('FFPROBE_PATH', { infer: true });
     this.concurrency = config.get('WATERMARK_CONCURRENCY', { infer: true });
@@ -304,7 +313,13 @@ export class MediaProcessingWorker
       throw new JobFailure('source_missing', false, 'The original is gone');
     }
 
-    if (job.jobType !== VideoJobType.Renditions) {
+    if (job.jobType === VideoJobType.Thumbnail && source.thumbnailKey) {
+      return undefined; // made by an earlier try
+    }
+    if (
+      job.jobType === VideoJobType.Watermark ||
+      job.jobType === VideoJobType.ImageWatermark
+    ) {
       // A copy from an earlier try that was saved but not marked completed.
       const existing = await this.media.findDerivative(
         sourceId,
@@ -327,6 +342,9 @@ export class MediaProcessingWorker
           return await this.makeRenditions(context);
         case VideoJobType.ImageWatermark:
           return await this.makeImageWatermark(context);
+        case VideoJobType.Thumbnail:
+          await this.makeThumbnail(context);
+          return undefined;
         default:
           return await this.makeVideoWatermark(context);
       }
@@ -456,6 +474,52 @@ export class MediaProcessingWorker
       width: size.width,
       height: size.height,
     });
+  }
+
+  /**
+   * A JPEG preview of a video, at most THUMBNAIL_MAX_SIDE, upright, set as
+   * the video's `thumbnailKey`.
+   */
+  private async makeThumbnail(context: JobContext): Promise<void> {
+    const { source, dir, inputFile, signal } = context;
+    const info = await probe(this.ffprobe, join(dir, inputFile), {
+      signal,
+    }).catch((error: Error) => {
+      throw new JobFailure('probe_failed', false, error.message);
+    });
+    const size = fitWithin(info.width, info.height, THUMBNAIL_MAX_SIDE);
+    await this.encode(
+      buildThumbnailArgs({
+        inputFile,
+        outputFile: 'thumbnail.jpg',
+        ...size,
+        seekSeconds: thumbnailSeekSeconds(
+          info.durationSeconds ?? source.durationSeconds ?? null,
+        ),
+      }),
+      dir,
+      signal,
+      true,
+    );
+    const stored = await this.storageStep(() =>
+      readFile(join(dir, 'thumbnail.jpg')).then((bytes) =>
+        this.storage.upload(
+          bytes,
+          generateKey(StorageFolder.Thumbnails, 'jpg'),
+          'image/jpeg',
+        ),
+      ),
+    );
+    const saved = await this.media
+      .setThumbnail(source.id, stored.key)
+      .catch(async (error: unknown) => {
+        await this.storage.discard(stored.key);
+        throw error;
+      });
+    if (!saved) {
+      // Deleted while the job ran.
+      await this.storage.discard(stored.key);
+    }
   }
 
   /** Writes the text, logo and font into the job folder. */

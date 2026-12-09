@@ -187,6 +187,13 @@ export class EnvironmentVariables {
   @IsBoolean()
   VIDEO_RENDITIONS_ENABLED: boolean = true;
 
+  // A JPEG preview frame of every uploaded video (`thumbnailUrl`), so lists
+  // can show it without loading the video.
+  @IsOptional()
+  @Transform(({ value }) => value !== 'false' && value !== false)
+  @IsBoolean()
+  VIDEO_THUMBNAILS_ENABLED: boolean = true;
+
   // Run the FFmpeg worker in this process. Turn off on API servers when a
   // separate worker process makes the copies; jobs still get queued.
   @IsOptional()

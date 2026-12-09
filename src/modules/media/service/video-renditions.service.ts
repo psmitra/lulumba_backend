@@ -18,13 +18,15 @@ import { Types } from 'mongoose';
 import { VideoQualityDto } from '../dto/media-response.dto.js';
 
 /**
- * Clean 360p / 480p / 720p copies of each uploaded video (up to its own
- * size), so the app can play a smaller one on a slow connection. Queued on
- * upload; MediaProcessingWorker makes them.
+ * The playback files of each uploaded video: a JPEG thumbnail to show
+ * before it loads, and clean 360p / 480p / 720p copies (up to its own size)
+ * to play a smaller one on a slow connection. Queued on upload, thumbnail
+ * first so it is ready soonest; MediaProcessingWorker makes them.
  */
 @Injectable()
 export class VideoRenditionsService {
   readonly enabled: boolean;
+  private readonly thumbnails: boolean;
 
   constructor(
     private readonly media: MediaRepository,
@@ -34,12 +36,12 @@ export class VideoRenditionsService {
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.enabled = config.get('VIDEO_RENDITIONS_ENABLED', { infer: true });
+    this.thumbnails = config.get('VIDEO_THUMBNAILS_ENABLED', { infer: true });
   }
 
-  /** Queues the renditions of a just-uploaded video. Never throws. */
+  /** Queues the thumbnail and renditions of a new video. Never throws. */
   async enqueueAfterUpload(media: MediaEntity): Promise<void> {
     if (
-      !this.enabled ||
       media.mediaType !== MediaType.Video ||
       GENERATED_VARIANTS.includes(media.variant) ||
       media.status !== MediaStatus.Ready ||
@@ -47,12 +49,25 @@ export class VideoRenditionsService {
     ) {
       return;
     }
+    // Oldest jobs run first: the quick thumbnail before the encodes.
+    if (this.thumbnails && !media.thumbnailKey) {
+      await this.enqueue(media, VideoJobType.Thumbnail);
+    }
+    if (this.enabled) {
+      await this.enqueue(media, VideoJobType.Renditions);
+    }
+  }
+
+  private async enqueue(
+    media: MediaEntity,
+    jobType: VideoJobType,
+  ): Promise<void> {
     try {
       await this.jobs.create({
         sourceMediaId: new Types.ObjectId(media.id),
         requesterId: media.ownerId,
-        jobType: VideoJobType.Renditions,
-        dedupeKey: [media.id, VideoJobType.Renditions].join(':'),
+        jobType,
+        dedupeKey: [media.id, jobType].join(':'),
       });
     } catch (error) {
       // Already queued or running: nothing to do.
@@ -60,7 +75,7 @@ export class VideoRenditionsService {
         return;
       }
       this.logger.error(
-        `Could not queue renditions for media ${media.id}: ${(error as Error).message}`,
+        `Could not queue the ${jobType} job for media ${media.id}: ${(error as Error).message}`,
         undefined,
         VideoRenditionsService.name,
       );

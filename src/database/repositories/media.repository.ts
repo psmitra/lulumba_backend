@@ -102,6 +102,20 @@ export class MediaRepository extends BaseCrudRepository<Media, MediaEntity> {
     });
   }
 
+  /**
+   * Sets the preview image of an active original. False when the media was
+   * deleted meanwhile (the caller then discards the file).
+   */
+  setThumbnail(id: string, thumbnailKey: string): Promise<boolean> {
+    if (!isValidObjectId(id)) {
+      return Promise.resolve(false);
+    }
+    return this.updateOneWhere(
+      { _id: id, deletedAt: null },
+      { $set: { thumbnailKey } },
+    );
+  }
+
   findActiveById(id: string): Promise<MediaEntity | null> {
     if (!isValidObjectId(id)) {
       return Promise.resolve(null);

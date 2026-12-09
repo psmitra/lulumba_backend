@@ -78,7 +78,15 @@ export class MediaResponseDto {
   })
   fileUrl: string | null;
 
-  @ApiProperty({ type: String, nullable: true, format: 'uri' })
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    format: 'uri',
+    description:
+      'Videos: a JPEG preview frame (at most 720px), to show as the ' +
+      "player's poster before the video loads. Null for a few seconds " +
+      'after upload, and for photos and documents',
+  })
   thumbnailUrl: string | null;
 
   @ApiProperty({ type: Number, nullable: true })

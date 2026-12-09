@@ -13,6 +13,11 @@ export enum VideoJobType {
   Renditions = 'renditions',
   /** Watermarked JPEG copy of a photo, at most 1080px on its long side. */
   ImageWatermark = 'image_watermark',
+  /**
+   * JPEG preview of a video (at most 720px), set as the video's own
+   * `thumbnailKey` rather than a separate media record.
+   */
+  Thumbnail = 'thumbnail',
 }
 
 export enum VideoJobStatus {
