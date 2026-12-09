@@ -4,6 +4,7 @@ import { StorageService } from '@common/services/storage.service.js';
 import { BookmarkRepository } from '@database/repositories/bookmark.repository.js';
 import { LikeRepository } from '@database/repositories/like.repository.js';
 import { MediaRepository } from '@database/repositories/media.repository.js';
+import { VideoQualityDto } from '@modules/media/dto/media-response.dto.js';
 import { ProfileSummaryDto } from '@modules/profiles/dto/profile-summary.dto.js';
 import { ProfilesService } from '@modules/profiles/service/profiles.service.js';
 import { Injectable } from '@nestjs/common';
@@ -41,21 +42,32 @@ export class PostPresenter {
     const mediaIds = posts.flatMap((post) =>
       post.attachments.map((item) => item.mediaId.toString()),
     );
-    const [authors, media, copies, likedIds, savedIds] = await Promise.all([
-      this.profiles.findByExternalUserIds([
-        ...new Set(posts.map((post) => post.authorId)),
-      ]),
-      this.media.findActiveByIds(mediaIds),
-      this.media.findReadyDerivativesOf(mediaIds, MediaVariant.Watermarked),
-      callerId ? this.likes.findLikedPostIds(callerId, postIds) : [],
-      callerId ? this.bookmarks.findSavedPostIds(callerId, postIds) : [],
-    ]);
+    const [authors, media, copies, renditions, likedIds, savedIds] =
+      await Promise.all([
+        this.profiles.findByExternalUserIds([
+          ...new Set(posts.map((post) => post.authorId)),
+        ]),
+        this.media.findActiveByIds(mediaIds),
+        this.media.findReadyDerivativesOf(mediaIds, MediaVariant.Watermarked),
+        this.media.findReadyDerivativesOf(mediaIds, MediaVariant.Rendition),
+        callerId ? this.likes.findLikedPostIds(callerId, postIds) : [],
+        callerId ? this.bookmarks.findSavedPostIds(callerId, postIds) : [],
+      ]);
 
     const authorsById = new Map(authors.map((a) => [a.externalUserId, a]));
     const mediaById = new Map(media.map((item) => [item.id, item]));
     const copyBySource = new Map(
       copies.map((copy) => [copy.sourceMediaId!.toString(), copy]),
     );
+    const renditionsBySource = new Map<string, MediaEntity[]>();
+    for (const rendition of renditions) {
+      const source = rendition.sourceMediaId!.toString();
+      renditionsBySource.set(source, [
+        ...(renditionsBySource.get(source) ?? []),
+        rendition,
+      ]);
+    }
+    const derived = { copyBySource, renditionsBySource };
     const liked = new Set(likedIds);
     const saved = new Set(savedIds);
 
@@ -68,7 +80,7 @@ export class PostPresenter {
         author: ProfileSummaryDto.fromEntity(author),
         caption: post.caption || null,
         visibility: post.visibility,
-        attachments: this.attachments(post, mediaById, copyBySource),
+        attachments: this.attachments(post, mediaById, derived),
         likesCount: post.likesCount,
         commentsCount: post.commentsCount,
         sharesCount: post.sharesCount,
@@ -94,14 +106,17 @@ export class PostPresenter {
   private attachments(
     post: PostEntity,
     mediaById: Map<string, MediaEntity>,
-    copyBySource: Map<string, MediaEntity>,
+    derived: {
+      copyBySource: Map<string, MediaEntity>;
+      renditionsBySource: Map<string, MediaEntity[]>;
+    },
   ): AttachmentResponseDto[] {
     return [...post.attachments]
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .flatMap((attachment) => {
         const media = mediaById.get(attachment.mediaId.toString());
         if (!media) return [];
-        const copy = copyBySource.get(media.id);
+        const copy = derived.copyBySource.get(media.id);
         return [
           {
             mediaId: media.id,
@@ -112,6 +127,10 @@ export class PostPresenter {
               ? this.storage.getUrl(media.thumbnailKey)
               : null,
             watermarkedUrl: copy ? this.storage.getUrl(copy.storageKey) : null,
+            qualities: VideoQualityDto.listFrom(
+              derived.renditionsBySource.get(media.id) ?? [],
+              (key) => this.storage.getUrl(key),
+            ),
             mimeType: media.mimeType,
             fileName: media.fileName,
             size: media.size,

@@ -1,8 +1,15 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isAvailable, probe, run } from './ffmpeg.js';
+import { jpegWithOrientation } from '../../../test/utils/exif-jpeg.js';
+import { isAvailable, probe, probeImage, run } from './ffmpeg.js';
 import {
+  fitWithin,
+  orientationFilters,
+  readExifOrientation,
+} from './image-orientation.js';
+import {
+  buildImageWatermarkArgs,
   buildWatermarkArgs,
   watermarkedFileName,
   watermarkLayout,
@@ -73,6 +80,38 @@ describe('buildWatermarkArgs', () => {
   });
 });
 
+describe('buildImageWatermarkArgs', () => {
+  const image = {
+    ...base,
+    width: 810,
+    height: 1080,
+    inputFile: 'input.jpg',
+    outputFile: 'output.jpg',
+    orient: ['transpose=1'],
+  };
+
+  it('turns the photo upright, scales it and puts it on white', () => {
+    const args = buildImageWatermarkArgs(image);
+    const graph = graphOf(args);
+    expect(
+      graph.startsWith('[0:v]transpose=1,scale=810:1080,format=rgba[img];'),
+    ).toBe(true);
+    expect(graph).toContain('color=c=white:s=810x1080');
+    expect(graph).toContain('drawtext=textfile=title.txt');
+    expect(graph.endsWith('format=yuvj420p[v]')).toBe(true);
+    // FFmpeg must not rotate it a second time.
+    expect(args.indexOf('-noautorotate')).toBeLessThan(args.indexOf('-i'));
+  });
+
+  it('writes one JPEG frame, with the logo as a second input', () => {
+    const args = buildImageWatermarkArgs({ ...image, logoFile: 'logo.png' });
+    expect(args.join(' ')).toContain('-i input.jpg -i logo.png');
+    expect(graphOf(args)).toContain('[1:v]scale=-1:');
+    expect(args.join(' ')).toContain('-frames:v 1');
+    expect(args.at(-1)).toBe('output.jpg');
+  });
+});
+
 describe('watermarkedFileName', () => {
   it.each([
     ['forest.mov', 'forest-watermarked.mp4'],
@@ -81,6 +120,12 @@ describe('watermarkedFileName', () => {
     ['noext', 'noext-watermarked.mp4'],
   ])('%s → %s', (original, expected) => {
     expect(watermarkedFileName(original)).toBe(expected);
+  });
+
+  it('names photo copies .jpg', () => {
+    expect(watermarkedFileName('IMG_0042.HEIC', 'jpg')).toBe(
+      'IMG_0042-watermarked.jpg',
+    );
   });
 });
 
@@ -157,5 +202,112 @@ describe.skipIf(!hasFfmpeg)('with FFmpeg', () => {
       'audio',
       'video',
     ]);
+  }, 60_000);
+
+  /** A test-pattern JPEG of this size, as a phone would store it. */
+  async function photo(name: string, size: string, orientation?: number) {
+    await run(
+      ffmpeg,
+      [
+        '-hide_banner',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        `testsrc=size=${size}`,
+        '-frames:v',
+        '1',
+        name,
+      ],
+      { cwd: dir },
+    );
+    if (orientation) {
+      const jpeg = await readFile(join(dir, name));
+      // SOI, then the EXIF block, then the rest of the original file.
+      await writeFile(
+        join(dir, name),
+        jpegWithOrientation(orientation, 'MM', jpeg.subarray(2)),
+      );
+    }
+    return readFile(join(dir, name));
+  }
+
+  async function watermarkPhoto(name: string, bytes: Buffer) {
+    const orientation = readExifOrientation(bytes);
+    const stored = await probeImage(ffprobe, join(dir, name));
+    const upright =
+      orientation >= 5
+        ? { width: stored.height, height: stored.width }
+        : stored;
+    const size = fitWithin(upright.width, upright.height, 1080);
+    await run(
+      ffmpeg,
+      buildImageWatermarkArgs({
+        ...base,
+        ...size,
+        inputFile: name,
+        outputFile: `wm-${name}.jpg`,
+        orient: orientationFilters(orientation),
+      }),
+      { cwd: dir, timeoutMs: 60_000 },
+    );
+    return probeImage(ffprobe, join(dir, `wm-${name}.jpg`));
+  }
+
+  it('turns a sideways phone photo upright', async () => {
+    // Stored 320x240 landscape, EXIF says "rotate 90° clockwise".
+    const bytes = await photo('sideways.jpg', '320x240', 6);
+    expect(await watermarkPhoto('sideways.jpg', bytes)).toEqual({
+      width: 240,
+      height: 320,
+    });
+  }, 60_000);
+
+  it('shrinks a large photo to 1080px on its long side', async () => {
+    const bytes = await photo('large.jpg', '2000x1500');
+    expect(await watermarkPhoto('large.jpg', bytes)).toEqual({
+      width: 1080,
+      height: 810,
+    });
+  }, 60_000);
+
+  it('flattens a transparent PNG onto white', async () => {
+    await run(
+      ffmpeg,
+      [
+        '-hide_banner',
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=red@0.0:s=200x100,format=rgba',
+        '-frames:v',
+        '1',
+        'clear.png',
+      ],
+      { cwd: dir },
+    );
+    expect(
+      await watermarkPhoto('clear.png', await readFile(join(dir, 'clear.png'))),
+    ).toEqual({ width: 200, height: 100 });
+    // The corner (away from the watermark) is white, not black.
+    await run(
+      ffmpeg,
+      [
+        '-v',
+        'error',
+        '-y',
+        '-i',
+        'wm-clear.png.jpg',
+        '-vf',
+        'format=rgb24,crop=1:1:0:0',
+        '-f',
+        'rawvideo',
+        'pixel.rgb',
+      ],
+      { cwd: dir },
+    );
+    const pixel = await readFile(join(dir, 'pixel.rgb'));
+    expect([...pixel].every((value) => value > 240)).toBe(true);
   }, 60_000);
 });

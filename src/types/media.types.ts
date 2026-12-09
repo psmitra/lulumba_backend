@@ -16,11 +16,24 @@ export enum MediaStatus {
   Failed = 'failed',
 }
 
-/** An original upload, or a file generated from one (e.g. a watermarked copy). */
+/** An original upload, or a file generated from one. */
 export enum MediaVariant {
   Original = 'original',
+  /** Photo or video with the logo + app name + creator @username. */
   Watermarked = 'watermarked',
+  /** A clean, smaller video (360p, 480p, 720p) for slower connections. */
+  Rendition = 'rendition',
 }
+
+/**
+ * Files the server generates from an upload: never attachable to posts,
+ * not counted in the quota, deleted with their original. A filter on these
+ * (not on Original) also matches uploads from before `variant` existed.
+ */
+export const GENERATED_VARIANTS: readonly MediaVariant[] = [
+  MediaVariant.Watermarked,
+  MediaVariant.Rendition,
+];
 
 export type MediaDocument = HydratedDocument<Media>;
 

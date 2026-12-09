@@ -42,7 +42,7 @@ export class Media {
   })
   variant: MediaVariant;
 
-  // Set on derived files (e.g. a watermarked copy) to the original upload.
+  // Set on generated files (watermarked copy, renditions) to the original.
   @Prop({ type: SchemaTypes.ObjectId, ref: 'Media', immutable: true })
   sourceMediaId?: Types.ObjectId;
 
@@ -81,6 +81,10 @@ export class Media {
   @Prop({ type: Number, min: 0 })
   durationSeconds?: number;
 
+  // Renditions only: the quality, as the short side in pixels (360, 480, 720).
+  @Prop({ type: Number, min: 1, immutable: true })
+  quality?: number;
+
   // Safe, user-facing message; never a raw provider error.
   @Prop({ type: String, maxlength: 500 })
   failureReason?: string;
@@ -98,7 +102,7 @@ export const MediaSchema = SchemaFactory.createForClass(Media);
 
 // "My uploads", newest first.
 MediaSchema.index({ ownerId: 1, mediaType: 1, createdAt: -1 });
-// Find derivatives of an original (e.g. its watermarked copy).
+// Find generated files of an original (watermarked copy, renditions).
 MediaSchema.index({ sourceMediaId: 1, variant: 1 }, { sparse: true });
 // Cleanup of abandoned or failed uploads.
 MediaSchema.index({ status: 1, createdAt: 1 });

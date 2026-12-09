@@ -2,6 +2,7 @@ import {
   MediaStatus,
   MediaType,
   MediaVariant,
+  GENERATED_VARIANTS,
   type MediaEntity,
 } from '@app-types/media.types.js';
 import {
@@ -23,13 +24,19 @@ import type { WatermarkResponseDto } from '../dto/media-response.dto.js';
 /** The only watermark look for now; part of the dedupe key for later ones. */
 export const DEFAULT_WATERMARK_PROFILE = 'default';
 
+/** The job that makes each media type's watermarked copy. */
+const JOB_TYPE: Partial<Record<MediaType, VideoJobType>> = {
+  [MediaType.Video]: VideoJobType.Watermark,
+  [MediaType.Image]: VideoJobType.ImageWatermark,
+};
+
 /**
- * Queues and reports the watermarked copy of a video ("Download with
- * watermark"). Every ready video upload is queued right away; the FFmpeg
- * work happens in VideoWatermarkWorker, never in a request.
+ * Queues and reports the watermarked copy of a video or photo ("Download
+ * with watermark"). Every ready upload is queued right away; the FFmpeg work
+ * happens in MediaProcessingWorker, never in a request.
  */
 @Injectable()
-export class VideoWatermarkService {
+export class WatermarkService {
   readonly enabled: boolean;
 
   constructor(
@@ -43,9 +50,9 @@ export class VideoWatermarkService {
   }
 
   /**
-   * Queues the watermarked copy of a just-uploaded video. Never throws: a
-   * failure here must not fail the upload (the copy can still be requested
-   * later through `request`).
+   * Queues the watermarked copy of a just-uploaded video or photo. Never
+   * throws: a failure here must not fail the upload (the copy can still be
+   * requested later through `request`).
    */
   async enqueueAfterUpload(media: MediaEntity): Promise<void> {
     if (!this.enabled || !isWatermarkable(media)) {
@@ -57,14 +64,14 @@ export class VideoWatermarkService {
       this.logger.error(
         `Could not queue watermark for media ${media.id}: ${(error as Error).message}`,
         undefined,
-        VideoWatermarkService.name,
+        WatermarkService.name,
       );
     }
   }
 
   /** Current state, without queuing anything. */
   async state(media: MediaEntity): Promise<WatermarkResponseDto> {
-    assertVideo(media);
+    const jobType = jobTypeFor(media);
     const copy = await this.media.findDerivative(
       media.id,
       MediaVariant.Watermarked,
@@ -75,10 +82,7 @@ export class VideoWatermarkService {
     if (!this.enabled) {
       return notReady(WatermarkStatus.Unavailable);
     }
-    const job = await this.jobs.findLatestForSource(
-      media.id,
-      VideoJobType.Watermark,
-    );
+    const job = await this.jobs.findLatestForSource(media.id, jobType);
     switch (job?.status) {
       case VideoJobStatus.Queued:
         return notReady(WatermarkStatus.Queued);
@@ -93,9 +97,9 @@ export class VideoWatermarkService {
   }
 
   /**
-   * State, queuing the copy when there is none yet (e.g. videos uploaded
-   * before watermarking existed). Only the owner can retry a failed copy,
-   * so viewers can't make the server re-encode a broken video on repeat.
+   * State, queuing the copy when there is none yet (e.g. uploads from before
+   * watermarking existed). Only the owner can retry a failed copy, so
+   * viewers can't make the server re-encode a broken file on repeat.
    */
   async request(
     media: MediaEntity,
@@ -108,23 +112,20 @@ export class VideoWatermarkService {
       return current;
     }
     if (!isWatermarkable(media)) {
-      throw new BadRequestException('This video is not ready yet');
+      throw new BadRequestException('This file is not ready yet');
     }
     await this.enqueue(media);
     return notReady(WatermarkStatus.Queued);
   }
 
   private async enqueue(media: MediaEntity): Promise<void> {
-    const dedupeKey = [
-      media.id,
-      VideoJobType.Watermark,
-      DEFAULT_WATERMARK_PROFILE,
-    ].join(':');
+    const jobType = jobTypeFor(media);
+    const dedupeKey = [media.id, jobType, DEFAULT_WATERMARK_PROFILE].join(':');
     try {
       await this.jobs.create({
         sourceMediaId: new Types.ObjectId(media.id),
         requesterId: media.ownerId,
-        jobType: VideoJobType.Watermark,
+        jobType,
         options: {
           watermarkProfile: DEFAULT_WATERMARK_PROFILE,
           includeCreatorUsername: true,
@@ -155,18 +156,20 @@ function notReady(status: WatermarkStatus): WatermarkResponseDto {
 
 function isWatermarkable(media: MediaEntity): boolean {
   return (
-    media.mediaType === MediaType.Video &&
-    media.variant !== MediaVariant.Watermarked &&
+    JOB_TYPE[media.mediaType] !== undefined &&
+    !GENERATED_VARIANTS.includes(media.variant) &&
     media.status === MediaStatus.Ready &&
     !media.deletedAt
   );
 }
 
-function assertVideo(media: MediaEntity): void {
-  if (
-    media.mediaType !== MediaType.Video ||
-    media.variant === MediaVariant.Watermarked
-  ) {
-    throw new BadRequestException('Only uploaded videos have a watermark copy');
+/** The job type for an original video or photo; 400 for anything else. */
+function jobTypeFor(media: MediaEntity): VideoJobType {
+  const jobType = JOB_TYPE[media.mediaType];
+  if (!jobType || GENERATED_VARIANTS.includes(media.variant)) {
+    throw new BadRequestException(
+      'Only uploaded videos and photos have a watermarked copy',
+    );
   }
+  return jobType;
 }

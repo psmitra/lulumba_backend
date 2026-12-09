@@ -23,7 +23,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 # ---- Runtime ----
 FROM node:24-bookworm-slim
 
-# ffmpeg + ffprobe for the video watermark worker; DejaVu for the text;
+# ffmpeg + ffprobe for the media worker (watermarks, video qualities); DejaVu for the text;
 # tini so FFmpeg child processes and stop signals are handled cleanly.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core tini \

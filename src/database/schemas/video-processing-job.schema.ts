@@ -19,9 +19,11 @@ export const WatermarkOptionsSchema =
   SchemaFactory.createForClass(WatermarkOptions);
 
 /**
- * Background FFmpeg job that produces a derived video (e.g. watermarked)
- * from an original upload. The original is never modified; the result is a
- * new `media` document referenced by `outputMediaId`.
+ * Background FFmpeg job that makes files from an original upload: a
+ * watermarked copy of a video or photo, or a video's smaller renditions.
+ * The original is never modified; each result is a new `media` document
+ * (`sourceMediaId` = the original). `outputMediaId` is the watermarked
+ * copy, or the largest rendition.
  */
 @Schema({ collection: 'video_processing_jobs', timestamps: true })
 export class VideoProcessingJob {

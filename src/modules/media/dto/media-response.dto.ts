@@ -1,6 +1,55 @@
-import { MediaStatus, MediaType } from '@app-types/media.types.js';
+import {
+  MediaStatus,
+  MediaType,
+  type MediaEntity,
+} from '@app-types/media.types.js';
 import { WatermarkStatus } from '@app-types/video-processing-job.types.js';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+/** One clean, smaller copy of a video, for slower connections. */
+export class VideoQualityDto {
+  @ApiProperty({
+    example: 480,
+    description: 'Short side in pixels: 360, 480 or 720',
+  })
+  quality: number;
+
+  @ApiProperty({ type: String, nullable: true, format: 'uri' })
+  url: string | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 854 })
+  width: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, example: 480 })
+  height: number | null;
+
+  @ApiProperty({ description: 'Bytes' })
+  size: number;
+
+  /** Ready renditions as the API shows them, smallest first. */
+  static listFrom(
+    renditions: MediaEntity[],
+    urlOf: (key: string) => string | null,
+  ): VideoQualityDto[] {
+    return renditions
+      .filter((item) => item.quality)
+      .sort((a, b) => a.quality! - b.quality!)
+      .map((item) => ({
+        quality: item.quality!,
+        url: urlOf(item.storageKey),
+        width: item.width ?? null,
+        height: item.height ?? null,
+        size: item.size,
+      }));
+  }
+}
+
+/** API docs for the `qualities` list on videos (posts and media). */
+export const QUALITIES_DESCRIPTION =
+  'Videos: clean copies at 360p, 480p and 720p (only those at or below ' +
+  "the video's own size), smallest first, to pick from by connection " +
+  'speed. Filled in a little after upload; empty until then, and for ' +
+  'other types. `url` (the original) stays the full-quality version.';
 
 export class MediaResponseDto {
   @ApiProperty({ example: '665f1c2e8b3a4d0012ab34cd' })
@@ -40,6 +89,9 @@ export class MediaResponseDto {
 
   @ApiProperty({ type: Number, nullable: true })
   durationSeconds: number | null;
+
+  @ApiProperty({ type: [VideoQualityDto], description: QUALITIES_DESCRIPTION })
+  qualities: VideoQualityDto[];
 
   @ApiPropertyOptional({
     type: String,

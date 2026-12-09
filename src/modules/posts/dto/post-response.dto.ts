@@ -1,5 +1,9 @@
 import { MediaType } from '@app-types/media.types.js';
 import { PostVisibility } from '@app-types/post.types.js';
+import {
+  QUALITIES_DESCRIPTION,
+  VideoQualityDto,
+} from '@modules/media/dto/media-response.dto.js';
 import { ProfileSummaryDto } from '@modules/profiles/dto/profile-summary.dto.js';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -24,11 +28,15 @@ export class AttachmentResponseDto {
     nullable: true,
     format: 'uri',
     description:
-      'Videos: the copy with the Lumumba logo and the creator @username, ' +
-      'for "Download with watermark". Null while it is still being made ' +
-      '(then use GET/POST /media/{mediaId}/watermark) and for other types.',
+      'Videos and photos: the copy with the logo, app name and creator ' +
+      '@username, for "Download with watermark" (videos: full size MP4; ' +
+      'photos: JPEG, at most 1080px). Null while it is still being made ' +
+      '(then use GET/POST /media/{mediaId}/watermark) and for documents.',
   })
   watermarkedUrl: string | null;
+
+  @ApiProperty({ type: [VideoQualityDto], description: QUALITIES_DESCRIPTION })
+  qualities: VideoQualityDto[];
 
   @ApiProperty({ example: 'image/webp' })
   mimeType: string;

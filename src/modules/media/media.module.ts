@@ -7,7 +7,8 @@ import { MulterModule } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { MediaController } from './controller/media.controller.js';
 import { MediaService } from './service/media.service.js';
-import { VideoWatermarkService } from './service/video-watermark.service.js';
+import { VideoRenditionsService } from './service/video-renditions.service.js';
+import { WatermarkService } from './service/watermark.service.js';
 
 const MB = 1024 * 1024;
 
@@ -35,7 +36,7 @@ const MB = 1024 * 1024;
     }),
   ],
   controllers: [MediaController],
-  providers: [MediaService, VideoWatermarkService],
-  exports: [VideoWatermarkService],
+  providers: [MediaService, WatermarkService, VideoRenditionsService],
+  exports: [WatermarkService, VideoRenditionsService],
 })
 export class MediaModule {}

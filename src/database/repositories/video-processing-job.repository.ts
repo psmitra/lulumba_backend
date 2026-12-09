@@ -87,13 +87,16 @@ export class VideoProcessingJobRepository extends BaseCrudRepository<
     );
   }
 
-  markCompleted(id: string, outputMediaId: string): Promise<boolean> {
+  /** `outputMediaId`: the copy made, or the largest rendition. */
+  markCompleted(id: string, outputMediaId?: string): Promise<boolean> {
     return this.updateOneWhere(
       { _id: id, status: VideoJobStatus.Processing },
       {
         $set: {
           status: VideoJobStatus.Completed,
-          outputMediaId: new Types.ObjectId(outputMediaId),
+          ...(outputMediaId
+            ? { outputMediaId: new Types.ObjectId(outputMediaId) }
+            : {}),
           completedAt: new Date(),
         },
       },

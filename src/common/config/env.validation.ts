@@ -165,15 +165,22 @@ export class EnvironmentVariables {
   @Min(1)
   STORAGE_USER_QUOTA_MB: number = 2048;
 
-  // ---- Video watermark (FFmpeg) -------------------------------------------
+  // ---- Media processing: watermarks and video qualities (FFmpeg) ---------
 
-  // Every uploaded video gets a watermarked copy (logo + @username) for
-  // "Download with watermark". Off: no copies are made and the download
-  // endpoint answers `unavailable`.
+  // Every uploaded video and photo gets a watermarked copy (logo +
+  // @username) for "Download with watermark". Off: no copies are made and
+  // the download endpoint answers `unavailable`.
   @IsOptional()
   @Transform(({ value }) => value !== 'false' && value !== false)
   @IsBoolean()
   WATERMARK_ENABLED: boolean = true;
+
+  // Clean 360p / 480p / 720p copies of every uploaded video (up to its own
+  // size), so the app can play a smaller one on slow connections.
+  @IsOptional()
+  @Transform(({ value }) => value !== 'false' && value !== false)
+  @IsBoolean()
+  VIDEO_RENDITIONS_ENABLED: boolean = true;
 
   // Run the FFmpeg worker in this process. Turn off on API servers when a
   // separate worker process makes the copies; jobs still get queued.
@@ -203,20 +210,21 @@ export class EnvironmentVariables {
   @IsString()
   WATERMARK_FONT_PATH?: string;
 
-  // Videos encoded at the same time by this process. Encoding is CPU-heavy.
+  // Jobs (videos or photos) processed at the same time by this process.
+  // Encoding is CPU-heavy.
   @Transform(({ value }) => (value === undefined ? 1 : Number(value)))
   @IsInt()
   @Min(1)
   @Max(8)
   WATERMARK_CONCURRENCY: number = 1;
 
-  // One encode is stopped after this long and retried.
+  // One FFmpeg run is stopped after this long and retried.
   @Transform(({ value }) => (value === undefined ? 30 : Number(value)))
   @IsInt()
   @Min(1)
   WATERMARK_TIMEOUT_MINUTES: number = 30;
 
-  // Tries per video before the job is marked failed.
+  // Tries per job before it is marked failed.
   @Transform(({ value }) => (value === undefined ? 3 : Number(value)))
   @IsInt()
   @Min(1)

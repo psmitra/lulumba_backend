@@ -113,6 +113,18 @@ Testing the API without a frontend: set `DEV_SHOW_TOKENS=true` in `.env` and ope
 
 So a frontend on a laptop can use a hosted staging server. It signs in with `/api/v1/auth/login?return_to=http://localhost:5173` and lands back on localhost. The server must use HTTPS, and the developer should use Chrome, since Safari and Firefox block cross-site cookies. Outside production any website can use a signed-in user's session on that server, so never point real users at a non-production API. In production, `return_to` only accepts URLs on `FRONTEND_URL`.
 
+## Media processing (FFmpeg)
+
+Uploads stay the main file. In the background, a worker using FFmpeg (installed in the Docker image) makes copies, queued in `video_processing_jobs`:
+
+| Upload | Copies |
+|---|---|
+| Video | A watermarked copy at full size (`watermarkedUrl`, "Download with watermark"), and clean 360p / 480p / 720p copies up to the video's own size, never enlarged (`qualities`) |
+| Photo | A watermarked JPEG, longest side 1080px, turned upright from the EXIF orientation (`watermarkedUrl`) |
+| Document | None |
+
+The watermark is the logo (`WATERMARK_LOGO_PATH`) and the creator's @username. Copies don't count toward the storage quota, can't be attached to posts, and are deleted with their original. `WATERMARK_ENABLED` and `VIDEO_RENDITIONS_ENABLED` turn each kind off. `WATERMARK_WORKER_ENABLED=false` only queues jobs, for API servers when a separate process runs the worker. Videos uploaded before renditions existed have none until they are backfilled. The FFmpeg in Debian may not decode HEIC, AVIF or JXL photos; their jobs fail and the photo is shown without a watermarked copy.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.

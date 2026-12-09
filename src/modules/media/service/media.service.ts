@@ -1,7 +1,6 @@
 import {
   MediaStatus,
   MediaType,
-  MediaVariant,
   type MediaEntity,
 } from '@app-types/media.types.js';
 import type { EnvironmentVariables } from '@common/config/env.validation.js';
@@ -35,7 +34,8 @@ import type {
   WatermarkResponseDto,
 } from '../dto/media-response.dto.js';
 import { extensionsFor, MEDIA_FOLDER, MEDIA_KIND } from '../media.constants.js';
-import { VideoWatermarkService } from './video-watermark.service.js';
+import { VideoRenditionsService } from './video-renditions.service.js';
+import { WatermarkService } from './watermark.service.js';
 
 const MB = 1024 * 1024;
 
@@ -56,7 +56,8 @@ export class MediaService {
     private readonly posts: PostRepository,
     private readonly postsService: PostsService,
     private readonly storage: StorageService,
-    private readonly watermarks: VideoWatermarkService,
+    private readonly watermarks: WatermarkService,
+    private readonly renditions: VideoRenditionsService,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.quotaBytes = config.get('STORAGE_USER_QUOTA_MB', { infer: true }) * MB;
@@ -128,7 +129,7 @@ export class MediaService {
             ? input.durationSeconds
             : undefined,
       });
-      await this.watermarks.enqueueAfterUpload(media);
+      await this.afterUpload(media);
       return this.present(media, ownerId);
     } catch (error) {
       await this.storage.discard(stored.key);
@@ -162,7 +163,7 @@ export class MediaService {
       input.checksum?.toLowerCase(),
     );
     if (updated) {
-      await this.watermarks.enqueueAfterUpload(updated);
+      await this.afterUpload(updated);
     }
     // Null when a concurrent complete got there first.
     return this.present(
@@ -183,7 +184,7 @@ export class MediaService {
     return { status: media.status, failureReason: media.failureReason ?? null };
   }
 
-  /** "Download with watermark": status and URL of the video's copy. */
+  /** "Download with watermark": status and URL of the copy. */
   async watermark(
     mediaId: string,
     callerId: string,
@@ -210,25 +211,31 @@ export class MediaService {
         'This media is used by a post; remove it from the post first',
       );
     }
-    // Generated copies go with their original.
-    const copy = await this.media.findDerivative(
-      media.id,
-      MediaVariant.Watermarked,
-    );
+    // Generated files (watermarked copy, renditions) go with their original.
+    const copies = await this.media.findDerivatives(media.id);
     await this.media.softDelete(mediaId, callerId);
-    if (copy) {
+    for (const copy of copies) {
       await this.media.softDelete(copy.id, copy.ownerId);
     }
     // The records are gone either way; a leftover file is only wasted space.
     for (const key of [
       media.storageKey,
       media.thumbnailKey,
-      copy?.storageKey,
+      ...copies.map((copy) => copy.storageKey),
     ]) {
       if (key) {
         await this.storage.discard(key);
       }
     }
+  }
+
+  /**
+   * Queues what the worker makes from a new upload. Video qualities first:
+   * playback needs them sooner than the download copy.
+   */
+  private async afterUpload(media: MediaEntity): Promise<void> {
+    await this.renditions.enqueueAfterUpload(media);
+    await this.watermarks.enqueueAfterUpload(media);
   }
 
   /** The owner always; others only through a post they may see. */
@@ -262,7 +269,10 @@ export class MediaService {
     return media;
   }
 
-  private present(media: MediaEntity, callerId: string): MediaResponseDto {
+  private async present(
+    media: MediaEntity,
+    callerId: string,
+  ): Promise<MediaResponseDto> {
     const ready = media.status === MediaStatus.Ready;
     return {
       id: media.id,
@@ -279,6 +289,7 @@ export class MediaService {
       width: media.width ?? null,
       height: media.height ?? null,
       durationSeconds: media.durationSeconds ?? null,
+      qualities: await this.renditions.qualitiesOf(media),
       failureReason: media.failureReason ?? null,
       isMine: media.ownerId === callerId,
       createdAt: media.createdAt,

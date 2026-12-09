@@ -1,5 +1,9 @@
 import type { MediaEntity } from '@app-types/media.types.js';
-import { MediaStatus, MediaVariant } from '@app-types/media.types.js';
+import {
+  GENERATED_VARIANTS,
+  MediaStatus,
+  MediaVariant,
+} from '@app-types/media.types.js';
 import { Media } from '@database/schemas/media.schema.js';
 import { isValidObjectId } from '@common/utils/object-id.util.js';
 import { Injectable } from '@nestjs/common';
@@ -27,14 +31,14 @@ export class MediaRepository extends BaseCrudRepository<Media, MediaEntity> {
 
   /**
    * The ready, owned subset of `ids`, e.g. to validate post attachments.
-   * Generated copies (watermarked) are never attachable.
+   * Generated files (watermarked copies, renditions) are never attachable.
    */
   findReadyOwnedByIds(ids: string[], ownerId: string): Promise<MediaEntity[]> {
     return this.findAll({
       _id: { $in: ids.filter(isValidObjectId) },
       ownerId,
       status: MediaStatus.Ready,
-      variant: { $ne: MediaVariant.Watermarked },
+      variant: { $nin: [...GENERATED_VARIANTS] },
       deletedAt: null,
     });
   }
@@ -65,6 +69,24 @@ export class MediaRepository extends BaseCrudRepository<Media, MediaEntity> {
     return this.findAll({ _id: { $in: validIds }, deletedAt: null });
   }
 
+  /**
+   * Every active generated file of an original (any variant), or only those
+   * of `variant`, e.g. its renditions.
+   */
+  findDerivatives(
+    sourceMediaId: string,
+    variant?: MediaVariant,
+  ): Promise<MediaEntity[]> {
+    if (!isValidObjectId(sourceMediaId)) {
+      return Promise.resolve([]);
+    }
+    return this.findAll({
+      sourceMediaId: new Types.ObjectId(sourceMediaId),
+      ...(variant ? { variant } : {}),
+      deletedAt: null,
+    });
+  }
+
   /** A derived file of an original, e.g. its watermarked copy. */
   findDerivative(
     sourceMediaId: string,
@@ -89,14 +111,14 @@ export class MediaRepository extends BaseCrudRepository<Media, MediaEntity> {
 
   /**
    * Bytes used by the owner's active uploads, for the storage quota.
-   * Copies the server generates (watermarked) don't count.
+   * Files the server generates (watermarked, renditions) don't count.
    */
   async totalBytesFor(ownerId: string): Promise<number> {
     const [result] = await this.model.aggregate<{ total: number }>([
       {
         $match: {
           ownerId,
-          variant: { $ne: MediaVariant.Watermarked },
+          variant: { $nin: [...GENERATED_VARIANTS] },
           deletedAt: null,
         },
       },

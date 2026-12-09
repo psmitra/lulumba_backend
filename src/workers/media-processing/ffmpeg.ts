@@ -108,6 +108,38 @@ interface ProbeOutput {
   format?: { duration?: string };
 }
 
+/**
+ * Size of a photo as stored, before any EXIF rotation (the worker applies
+ * that itself, see image-orientation.ts).
+ */
+export async function probeImage(
+  ffprobe: string,
+  file: string,
+  options: RunOptions = {},
+): Promise<{ width: number; height: number }> {
+  const output = await run(
+    ffprobe,
+    [
+      '-v',
+      'error',
+      '-select_streams',
+      'v:0',
+      '-show_entries',
+      'stream=width,height',
+      '-of',
+      'json',
+      file,
+    ],
+    { timeoutMs: 60_000, ...options },
+  );
+  const parsed = JSON.parse(output) as ProbeOutput;
+  const [image] = parsed.streams ?? [];
+  if (!image?.width || !image.height) {
+    throw new FfmpegError('No picture found');
+  }
+  return { width: image.width, height: image.height };
+}
+
 export async function probe(
   ffprobe: string,
   file: string,

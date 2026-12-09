@@ -2,8 +2,17 @@ import type { Entity } from '@database/repositories/base.repository.js';
 import type { HydratedDocument } from 'mongoose';
 import type { VideoProcessingJob } from '@database/schemas/video-processing-job.schema.js';
 
+/**
+ * What a processing job makes from an upload. The collection is still named
+ * after videos, but photos are processed by the same worker and queue.
+ */
 export enum VideoJobType {
+  /** Full-size watermarked copy of a video ("Download with watermark"). */
   Watermark = 'watermark',
+  /** Clean 360p / 480p / 720p copies of a video, up to its own size. */
+  Renditions = 'renditions',
+  /** Watermarked JPEG copy of a photo, at most 1080px on its long side. */
+  ImageWatermark = 'image_watermark',
 }
 
 export enum VideoJobStatus {
@@ -13,7 +22,7 @@ export enum VideoJobStatus {
   Failed = 'failed',
 }
 
-/** What the "Download with watermark" button can show. */
+/** What the "Download with watermark" button can show (photos and videos). */
 export enum WatermarkStatus {
   /** Download it: `downloadUrl` is set. */
   Ready = 'ready',
@@ -22,7 +31,7 @@ export enum WatermarkStatus {
   Processing = 'processing',
   /** Could not be made (e.g. a damaged video). */
   Failed = 'failed',
-  /** Nobody asked for it yet (videos uploaded before the feature). */
+  /** Nobody asked for it yet (uploads from before the feature). */
   None = 'none',
   /** Watermarking is switched off on this server. */
   Unavailable = 'unavailable',

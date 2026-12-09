@@ -88,6 +88,7 @@ export async function startTestApp(
     STORAGE_USER_QUOTA_MB: '1',
     // Jobs are queued, but no FFmpeg runs during e2e tests.
     WATERMARK_ENABLED: 'true',
+    VIDEO_RENDITIONS_ENABLED: 'true',
     WATERMARK_WORKER_ENABLED: 'false',
     WATERMARK_LOGO_PATH: '',
     WATERMARK_FONT_PATH: '',
