@@ -47,6 +47,11 @@ function cookiePair(res: request.Response, name: string): string {
   return value.split(';')[0]!;
 }
 
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 /** Pretends the last GhanaWorks check of the user's sessions was long ago. */
 async function expireChecks(userId: number) {
   await t.connection
@@ -297,6 +302,40 @@ describe('POST /auth/signup', () => {
     expect(me.body.data.displayName).toBe('Kofi Boateng');
   });
 
+  it('sends a profile picture along (multipart)', async () => {
+    const form = (image: Buffer) =>
+      request(t.http)
+        .post('/api/v1/auth/signup')
+        .set(CSRF)
+        .field('firstName', 'Esi')
+        .field('lastName', 'Owusu')
+        .field(
+          'email',
+          `picture${t.ghanaWorks.createdUsers.length}@example.test`,
+        )
+        .field('phone', '233201234567')
+        .field('countryId', '1')
+        .field('password', 'secret-pass-1')
+        .attach('image', image, 'me.png');
+
+    const created = t.ghanaWorks.createdUsers.length;
+    await form(Buffer.from('not a picture')).expect(415);
+    expect(t.ghanaWorks.createdUsers).toHaveLength(created);
+
+    const res = await form(PNG).expect(201);
+    expect(res.body.data.signedIn).toBe(true);
+    expect(t.ghanaWorks.createdUsers.at(-1)).toMatchObject({
+      fname: 'Esi',
+      country: '1',
+    });
+    expect(t.ghanaWorks.pictures.at(-1)!.data.equals(PNG)).toBe(true);
+    const me = await request(t.http)
+      .get('/api/v1/auth/me')
+      .set('Authorization', `Bearer ${res.body.data.accessToken}`)
+      .expect(200);
+    expect(me.body.data.avatarUrl).toMatch(/\/pic\/upload-\d+\.jpg$/);
+  });
+
   it('reuses the server-to-server token', async () => {
     await signup().expect(201);
     const issued = t.ghanaWorks.serverTokensIssued;
@@ -387,6 +426,29 @@ describe('GET/PATCH /auth/account', () => {
     });
   });
 
+  it('syncs a picture changed, then removed, in GhanaWorks', async () => {
+    const { user, auth } = await signedIn();
+    const avatar = async () => {
+      const shown = await request(t.http)
+        .get('/api/v1/auth/account')
+        .set(auth)
+        .expect(200);
+      const me = await request(t.http)
+        .get('/api/v1/auth/me')
+        .set(auth)
+        .expect(200);
+      expect(me.body.data.avatarUrl).toBe(shown.body.data.imageUrl);
+      return me.body.data.avatarUrl as string | null;
+    };
+
+    const picture = 'https://ghanaworks.test/pic/new.jpg';
+    t.ghanaWorks.changeUser(user.id, { image_url: picture });
+    expect(await avatar()).toBe(picture);
+
+    t.ghanaWorks.changeUser(user.id, { image_url: null });
+    expect(await avatar()).toBeNull();
+  });
+
   it('saves changes in GhanaWorks and syncs the display name', async () => {
     const { auth } = await signedIn();
 
@@ -447,5 +509,94 @@ describe('GET/PATCH /auth/account', () => {
       .set(auth)
       .send({ email: 'new@example.test' })
       .expect(400);
+  });
+});
+
+describe('POST/DELETE /auth/account/image', () => {
+  async function signedIn() {
+    const { email, password } = account();
+    const login = await passwordLogin(email, password).expect(200);
+    return { Authorization: `Bearer ${login.body.data.accessToken}` };
+  }
+
+  function upload(auth: Record<string, string>, file: Buffer, name: string) {
+    return request(t.http)
+      .post('/api/v1/auth/account/image')
+      .set(auth)
+      .attach('image', file, name);
+  }
+
+  async function avatar(auth: Record<string, string>) {
+    const me = await request(t.http)
+      .get('/api/v1/auth/me')
+      .set(auth)
+      .expect(200);
+    return me.body.data.avatarUrl as string | null;
+  }
+
+  it('sets, changes and removes the picture, in GhanaWorks and on the profile', async () => {
+    const auth = await signedIn();
+
+    // The type comes from the bytes, not from the name.
+    const first = await upload(auth, PNG, 'photo.jpg').expect(200);
+    const sent = t.ghanaWorks.pictures.at(-1)!;
+    expect(sent).toMatchObject({ name: 'picture.png', type: 'image/png' });
+    expect(sent.data.equals(PNG)).toBe(true);
+    expect(first.body.data.imageUrl).toMatch(/\/pic\/upload-\d+\.jpg$/);
+    expect(await avatar(auth)).toBe(first.body.data.imageUrl);
+
+    const second = await upload(auth, PNG, 'photo.png').expect(200);
+    expect(second.body.data.imageUrl).not.toBe(first.body.data.imageUrl);
+    expect(await avatar(auth)).toBe(second.body.data.imageUrl);
+
+    const removed = await request(t.http)
+      .delete('/api/v1/auth/account/image')
+      .set(auth)
+      .expect(200);
+    expect(removed.body.data.imageUrl).toBeNull();
+    expect(await avatar(auth)).toBeNull();
+  });
+
+  it('rejects a missing, wrong or oversized file without calling GhanaWorks', async () => {
+    const auth = await signedIn();
+    const before = t.ghanaWorks.pictures.length;
+
+    await request(t.http)
+      .post('/api/v1/auth/account/image')
+      .set(auth)
+      .expect(400);
+    await upload(auth, Buffer.from('%PDF-1.4 not a picture'), 'a.png').expect(
+      415,
+    );
+    await upload(auth, Buffer.alloc(10 * 1024 * 1024 + 1), 'a.png').expect(413);
+    expect(t.ghanaWorks.pictures).toHaveLength(before);
+  });
+
+  it("returns GhanaWorks' reason when it refuses the picture", async () => {
+    const auth = await signedIn();
+    const message = 'The image field has invalid image dimensions.';
+    t.ghanaWorks.failNext('/api/v1/auth/me', 422, {
+      message,
+      errors: { image: [message] },
+    });
+
+    const res = await upload(auth, PNG, 'a.png').expect(400);
+    expect(res.body.error.details).toEqual([{ field: 'image', message }]);
+  });
+
+  it.each([
+    [401, 401],
+    [403, 403],
+    [413, 413],
+    [500, 503],
+  ])('answers a GhanaWorks %i with %i', async (theirs, ours) => {
+    const auth = await signedIn();
+    t.ghanaWorks.failNext('/api/v1/auth/me', theirs);
+    await upload(auth, PNG, 'a.png').expect(ours);
+  });
+
+  it('needs a signed-in user', async () => {
+    await request(t.http).post('/api/v1/auth/account/image').expect(401);
+    await request(t.http).delete('/api/v1/auth/account/image').expect(401);
   });
 });

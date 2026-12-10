@@ -3,6 +3,7 @@ import { DuplicateKeyError } from '@common/exceptions/duplicate-key.error.js';
 import { ProfileRepository } from '@database/repositories/profile.repository.js';
 import type { Profile } from '@database/schemas/profile.schema.js';
 import { Injectable } from '@nestjs/common';
+import type { UpdateQuery } from 'mongoose';
 
 /** The fields of GhanaWorks `/api/v1/auth/me` that the social app keeps. */
 export interface GhanaWorksIdentity {
@@ -17,7 +18,8 @@ export class ProfilesService {
 
   /**
    * Creates the profile on first login and refreshes the synced fields on
-   * later ones. One atomic upsert on the unique `externalUserId`; if two
+   * later ones; a picture removed there (`image_url: null`) is removed here
+   * too. One atomic upsert on the unique `externalUserId`; if two
    * first logins race, the loser re-runs as a plain update.
    */
   async syncFromGhanaWorks(user: GhanaWorksIdentity): Promise<ProfileEntity> {
@@ -25,7 +27,8 @@ export class ProfilesService {
     const synced: Partial<Profile> = {};
     if (user.name) synced.displayName = user.name;
     if (user.image_url) synced.avatarUrl = user.image_url;
-    const update = { $set: synced };
+    const update: UpdateQuery<Profile> = { $set: synced };
+    if (user.image_url === null) update.$unset = { avatarUrl: '' };
 
     try {
       return await this.profiles.upsertByExternalUserId(externalUserId, update);

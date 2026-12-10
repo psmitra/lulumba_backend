@@ -17,12 +17,18 @@ import {
   HttpStatus,
   Injectable,
   OnApplicationBootstrap,
+  PayloadTooLargeException,
   ServiceUnavailableException,
   UnauthorizedException,
+  UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { fileTypeFromBuffer } from 'file-type';
 import { decodeJwt } from 'jose';
-import { LOGIN_SESSION_RECHECK_MS } from '../auth.constants.js';
+import {
+  LOGIN_SESSION_RECHECK_MS,
+  PICTURE_MIME_TYPES,
+} from '../auth.constants.js';
 import { AccountResponseDto, UpdateAccountDto } from '../dto/account.dto.js';
 import type { SignupDto } from '../dto/signup.dto.js';
 import {
@@ -32,7 +38,9 @@ import {
 import type {
   AuthorizeOptions,
   GhanaWorksUser,
+  Picture,
   TokenSet,
+  UpdateUserInput,
   VerifiedAccessToken,
 } from '../ghanaworks/ghanaworks.client.js';
 import type { AuthContext } from '../interfaces/auth-context.interface.js';
@@ -247,17 +255,21 @@ export class AuthService implements OnApplicationBootstrap {
    * then signs it in. If the sign-in fails the account still exists:
    * `null` means "created, please sign in".
    */
-  async signup(input: SignupDto): Promise<SessionToken | null> {
+  async signup(input: SignupDto, image?: Buffer): Promise<SessionToken | null> {
+    const picture = image && (await toPicture(image));
     try {
-      await this.ghanaWorks.createUser({
-        fname: input.firstName,
-        lname: input.lastName,
-        email: input.email,
-        phone: input.phone,
-        country: input.countryId,
-        password: input.password,
-        password_confirmation: input.password,
-      });
+      await this.ghanaWorks.createUser(
+        {
+          fname: input.firstName,
+          lname: input.lastName,
+          email: input.email,
+          phone: input.phone,
+          country: input.countryId,
+          password: input.password,
+          password_confirmation: input.password,
+        },
+        picture,
+      );
     } catch (error) {
       throw this.ghanaWorksFailure(error, 'Sign-up', SIGNUP_FIELDS);
     }
@@ -357,7 +369,10 @@ export class AuthService implements OnApplicationBootstrap {
     return ProfileResponseDto.fromEntity(profile);
   }
 
-  /** The user's GhanaWorks account details (GhanaWorks /auth/me). */
+  /**
+   * The user's GhanaWorks account details (GhanaWorks /auth/me). Also
+   * syncs the profile, so the two never show a different name or picture.
+   */
   async account(auth: AuthContext): Promise<AccountResponseDto> {
     let user: GhanaWorksUser;
     try {
@@ -368,20 +383,50 @@ export class AuthService implements OnApplicationBootstrap {
       }
       throw this.ghanaWorksFailure(error, 'Account', {});
     }
+    await this.profiles.syncFromGhanaWorks(user);
     return AccountResponseDto.fromGhanaWorks(user);
   }
 
   /** Edits the GhanaWorks account (PATCH /auth/me, scope profile.write). */
-  async updateAccount(
+  updateAccount(
     auth: AuthContext,
     changes: UpdateAccountDto,
   ): Promise<AccountResponseDto> {
+    return this.editAccount('Account update', () =>
+      this.ghanaWorks.updateMe(auth.accessToken, changes.toGhanaWorks()),
+    );
+  }
+
+  /** Replaces the profile picture in GhanaWorks, which crops and stores it. */
+  async updatePicture(
+    auth: AuthContext,
+    image: Buffer | undefined,
+  ): Promise<AccountResponseDto> {
+    if (!image) {
+      throw new BadRequestException('image is required');
+    }
+    const picture = await toPicture(image);
+    return this.editAccount('Picture update', () =>
+      this.ghanaWorks.updatePicture(auth.accessToken, picture),
+    );
+  }
+
+  /** Removes the profile picture in GhanaWorks. */
+  removePicture(auth: AuthContext): Promise<AccountResponseDto> {
+    const changes: UpdateUserInput = { image: null };
+    return this.editAccount('Picture removal', () =>
+      this.ghanaWorks.updateMe(auth.accessToken, changes),
+    );
+  }
+
+  /** A change to the GhanaWorks account, copied to the profile. */
+  private async editAccount(
+    action: string,
+    edit: () => Promise<GhanaWorksUser>,
+  ): Promise<AccountResponseDto> {
     let user: GhanaWorksUser;
     try {
-      user = await this.ghanaWorks.updateMe(
-        auth.accessToken,
-        changes.toGhanaWorks(),
-      );
+      user = await edit();
     } catch (error) {
       if (error instanceof GhanaWorksError && error.status === 401) {
         throw new UnauthorizedException('Session ended, please sign in again');
@@ -392,7 +437,7 @@ export class AuthService implements OnApplicationBootstrap {
           'Please sign out and sign in again to edit your account',
         );
       }
-      throw this.ghanaWorksFailure(error, 'Account update', ACCOUNT_FIELDS);
+      throw this.ghanaWorksFailure(error, action, ACCOUNT_FIELDS);
     }
     await this.profiles.syncFromGhanaWorks(user);
     return AccountResponseDto.fromGhanaWorks(user);
@@ -524,8 +569,8 @@ export class AuthService implements OnApplicationBootstrap {
 
   /**
    * A failed GhanaWorks call as an HTTP error for our client: its 422 field
-   * errors (renamed with `fields`) as a 400, a 429 as a 429, anything else
-   * as a 503. 401/403 are handled by the callers where they mean something
+   * errors (renamed with `fields`) as a 400, a 413 or 429 as the same,
+   * anything else as a 503. 401/403 are handled by the callers where they mean something
    * to the user; here they are our configuration (client, scope).
    */
   private ghanaWorksFailure(
@@ -541,6 +586,9 @@ export class AuthService implements OnApplicationBootstrap {
         message: error.detail ?? 'Validation failed',
         details: fieldDetails(error.fieldErrors ?? {}, fields),
       });
+    }
+    if (error.status === 413) {
+      return new PayloadTooLargeException('The picture is too large');
     }
     if (error.status === 429) {
       return new HttpException(
@@ -564,6 +612,24 @@ export class AuthService implements OnApplicationBootstrap {
       `${action} is unavailable right now, please try again later`,
     );
   }
+}
+
+/**
+ * An uploaded profile picture, checked by its bytes: the name and MIME type
+ * the client sends can be wrong, and GhanaWorks uses the name's extension.
+ */
+async function toPicture(image: Buffer): Promise<Picture> {
+  const type = await fileTypeFromBuffer(image);
+  if (!type || !PICTURE_MIME_TYPES.includes(type.mime)) {
+    throw new UnsupportedMediaTypeException(
+      'The picture must be a JPEG or PNG image',
+    );
+  }
+  return {
+    data: image,
+    mimeType: type.mime,
+    fileName: `picture.${type.ext}`,
+  };
 }
 
 /** GhanaWorks SSO is for normal, active user accounts only. */

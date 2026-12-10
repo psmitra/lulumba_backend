@@ -73,10 +73,11 @@ All routes live under `/api/v1` (e.g. `GET /api/v1/posts`), except `GET /health`
 | `GET /api/v1/auth/login` | Browser link | Redirects to GhanaWorks `/oauth/authorize`. `?prompt=none` signs in silently (no GhanaWorks screen) |
 | `GET /api/v1/auth/callback` | GhanaWorks redirect | Exchanges the code, syncs the profile from GhanaWorks' `/api/v1/auth/me`, sets the HttpOnly refresh cookie, redirects to `FRONTEND_URL` (`?auth_error=...` on failure, see below) |
 | `POST /api/v1/auth/password-login` | React | `{ email, password }`. Sets the HttpOnly `lumumba_session` cookie and returns `{ accessToken, expiresIn }`. `401`: wrong email or password, or inactive account |
-| `POST /api/v1/auth/signup` | React | `{ firstName, lastName, email, phone, countryId, password }`. Creates the GhanaWorks account and signs it in: `201` with `{ signedIn: true, accessToken, expiresIn }`, or `{ signedIn: false }` if the account was created but sign-in failed (show the sign-in form). `400` lists field errors in `error.details`, e.g. `email` already taken |
+| `POST /api/v1/auth/signup` | React | `{ firstName, lastName, email, phone, countryId, password }`. Creates the GhanaWorks account and signs it in: `201` with `{ signedIn: true, accessToken, expiresIn }`, or `{ signedIn: false }` if the account was created but sign-in failed (show the sign-in form). Send it as multipart with an `image` file to add a profile picture. `400` lists field errors in `error.details`, e.g. `email` already taken |
 | `POST /api/v1/auth/refresh` | React | Returns `{ accessToken, expiresIn }` from either session cookie (rotating `lumumba_rt`). Also checks the user with GhanaWorks `/api/v1/auth/me` and refreshes name and photo. Send `credentials: 'include'` and header `X-CSRF-Protection: 1`, also on password-login and signup. |
 | `GET /api/v1/auth/me` | React | Current profile |
 | `GET` / `PATCH /api/v1/auth/account` | React | The GhanaWorks account details (name, email, phone, country, state, address), and editing them in GhanaWorks (GhanaWorks `PATCH /api/v1/auth/me`) |
+| `POST` / `DELETE /api/v1/auth/account/image` | React | Sets (multipart file `image`: JPEG or PNG, at least 600x600, at most 10 MB) or removes the profile picture. Kept by GhanaWorks, cropped to 600x600; the new URL comes back as `imageUrl` and becomes the profile's `avatarUrl` |
 | `POST /api/v1/auth/logout` | React | Logs out here, in GhanaWorks and in every portal |
 | `POST /api/v1/auth/backchannel-logout` | GhanaWorks | Register this URL as the client's `--logout-url` |
 

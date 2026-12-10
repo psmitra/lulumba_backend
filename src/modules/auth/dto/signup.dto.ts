@@ -1,5 +1,6 @@
 import { Trim } from '@common/decorators/transform.decorators.js';
 import { ApiProperty } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
   IsEmail,
   IsInt,
@@ -42,6 +43,7 @@ export class SignupDto {
   phone: string;
 
   @ApiProperty({ description: 'GhanaWorks country id', example: 1 })
+  @Type(() => Number) // text in a multipart body
   @IsInt()
   @Min(1)
   countryId: number;
@@ -51,4 +53,15 @@ export class SignupDto {
   @MinLength(8)
   @MaxLength(255)
   password: string;
+}
+
+/** Swagger only: the same as multipart, with a profile picture. */
+export class SignupWithImageDto extends SignupDto {
+  @ApiProperty({
+    type: 'string',
+    format: 'binary',
+    required: false,
+    description: 'JPEG or PNG, at least 600x600, at most 10 MB',
+  })
+  image?: unknown;
 }

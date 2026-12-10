@@ -72,6 +72,15 @@ export interface UpdateUserInput {
   state_id?: number | null;
   street_address?: string | null;
   postal_code?: string | null;
+  /** Only null, which removes the picture; updatePicture() sets one. */
+  image?: null;
+}
+
+/** A profile picture to send to GhanaWorks. */
+export interface Picture {
+  data: Buffer;
+  mimeType: string;
+  fileName: string;
 }
 
 export interface VerifiedAccessToken {
@@ -142,6 +151,8 @@ const BACKCHANNEL_LOGOUT_EVENT =
   'http://schemas.openid.net/event/backchannel-logout';
 const CLOCK_TOLERANCE_SECONDS = 30;
 const TIMEOUT_MS = 10_000;
+/** GhanaWorks resizes and stores a picture before answering. */
+const UPLOAD_TIMEOUT_MS = 30_000;
 /** Renew the client_credentials token this long before it expires. */
 const SERVER_TOKEN_MARGIN_MS = 60_000;
 
@@ -241,6 +252,27 @@ export class GhanaWorksClient {
   }
 
   /**
+   * Replaces the profile picture (PATCH /api/v1/auth/me, scope
+   * `profile.write`); returns the new profile. PHP doesn't read multipart
+   * PATCH bodies, so GhanaWorks takes it as a POST with `_method=PATCH`.
+   */
+  async updatePicture(
+    accessToken: string,
+    picture: Picture,
+  ): Promise<GhanaWorksUser> {
+    const response = await this.request(
+      '/api/v1/auth/me',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: multipart({ _method: 'PATCH' }, picture),
+      },
+      UPLOAD_TIMEOUT_MS,
+    );
+    return (await response.json()) as GhanaWorksUser;
+  }
+
+  /**
    * §3.5 - logs the user out of GhanaWorks and every portal: GhanaWorks
    * revokes all of the user's tokens and sends back-channel logouts.
    */
@@ -283,17 +315,28 @@ export class GhanaWorksClient {
    * POST /api/v1/users: creates a normal, active user account, server to
    * server (client_credentials token with scope `users.create`).
    */
-  async createUser(input: CreateUserInput): Promise<{ id: number }> {
+  async createUser(
+    input: CreateUserInput,
+    picture?: Picture,
+  ): Promise<{ id: number }> {
     const token = await this.getServerToken();
+    const authorization = { Authorization: `Bearer ${token}` };
     try {
-      const response = await this.request('/api/v1/users', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(input),
-      });
+      const response = picture
+        ? await this.request(
+            '/api/v1/users',
+            {
+              method: 'POST',
+              headers: authorization,
+              body: multipart({ ...input }, picture),
+            },
+            UPLOAD_TIMEOUT_MS,
+          )
+        : await this.request('/api/v1/users', {
+            method: 'POST',
+            headers: { ...authorization, 'Content-Type': 'application/json' },
+            body: JSON.stringify(input),
+          });
       return (await response.json()) as { id: number };
     } catch (error) {
       if (error instanceof GhanaWorksError && error.status === 401) {
@@ -377,13 +420,14 @@ export class GhanaWorksClient {
   private async request(
     path: string,
     init: Omit<RequestInit, 'headers'> & { headers: Record<string, string> },
+    timeoutMs = TIMEOUT_MS,
   ): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}${path}`, {
         ...init,
         headers: { Accept: 'application/json', ...init.headers },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       // Unreachable or timed out (status 0: never a rejection).
@@ -398,6 +442,23 @@ export class GhanaWorksClient {
     }
     return response;
   }
+}
+
+/** A multipart body; fetch sets its Content-Type (with the boundary). */
+function multipart(
+  fields: Record<string, string | number>,
+  picture: Picture,
+): FormData {
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) {
+    form.append(name, String(value));
+  }
+  form.append(
+    'image',
+    new Blob([new Uint8Array(picture.data)], { type: picture.mimeType }),
+    picture.fileName,
+  );
+  return form;
 }
 
 /** The useful parts of a GhanaWorks JSON error body, if any. */

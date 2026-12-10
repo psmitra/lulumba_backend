@@ -76,6 +76,8 @@ export class FakeGhanaWorks {
   readonly logoutCalls: string[] = [];
   /** Bodies GhanaWorks received on POST /api/v1/users. */
   readonly createdUsers: Record<string, unknown>[] = [];
+  /** Pictures GhanaWorks received (POST /auth/me and POST /users). */
+  readonly pictures: { name: string; type: string; data: Buffer }[] = [];
   /** Answers given on GET /api/v1/countries. */
   countryRequests = 0;
   /** client_credentials tokens issued. */
@@ -220,6 +222,12 @@ export class FakeGhanaWorks {
       if (req.method === 'PATCH') {
         return this.updateMe(user, JSON.parse(await body(req)), res);
       }
+      if (req.method === 'POST') {
+        // Laravel routes a POST with the form field _method=PATCH as a PATCH.
+        const { _method, ...input } = await multipart(req);
+        if (_method !== 'PATCH') return json(res, 405, {});
+        return this.updateMe(user, input, res);
+      }
       return json(res, 200, { ...user, ...this.userChanges.get(user.id) });
     }
     if (url.pathname === '/api/v1/auth/login' && req.method === 'POST') {
@@ -233,7 +241,11 @@ export class FakeGhanaWorks {
       if (!bearer || !this.serverTokens.has(bearer)) {
         return json(res, 401, { message: 'Unauthenticated.' });
       }
-      return this.createUser(JSON.parse(await body(req)), res);
+      const isJson = req.headers['content-type'] === 'application/json';
+      return this.createUser(
+        isJson ? JSON.parse(await body(req)) : await multipart(req),
+        res,
+      );
     }
     if (url.pathname === '/api/v1/auth/logout' && req.method === 'POST') {
       const user = bearer ? this.accessTokens.get(bearer) : undefined;
@@ -309,6 +321,7 @@ export class FakeGhanaWorks {
 
     this.createdUsers.push(input);
     this.nextUserId += 1;
+    const imageUrl = input.image ? this.savePicture(input.image) : null;
     const user: GhanaWorksUser = {
       id: this.nextUserId,
       account_type: 'user',
@@ -318,7 +331,7 @@ export class FakeGhanaWorks {
       email,
       phone: String(input.phone),
       country_id: Number(input.country),
-      image_url: null,
+      image_url: imageUrl,
       status: 'active',
     };
     this.addAccount(user, email, String(input.password));
@@ -327,8 +340,14 @@ export class FakeGhanaWorks {
       first_name: user.first_name,
       last_name: user.last_name,
       name: user.name,
-      image_url: null,
+      image_url: imageUrl,
     });
+  }
+
+  /** Keeps the picture; returns its URL. */
+  private savePicture(image: unknown): string {
+    this.pictures.push(image as (typeof this.pictures)[number]);
+    return `https://ghanaworks.test/pic/upload-${this.pictures.length}.jpg`;
   }
 
   /** PATCH /api/v1/auth/me, as GhanaWorks' AuthController::updateMe. */
@@ -358,6 +377,10 @@ export class FakeGhanaWorks {
       if (input[field] !== undefined) {
         (changes as Record<string, unknown>)[field] = input[field];
       }
+    }
+    if (input.image !== undefined) {
+      changes.image_url =
+        input.image === null ? null : this.savePicture(input.image);
     }
     const current = { ...user, ...this.userChanges.get(user.id) };
     if (changes.first_name !== undefined || changes.last_name !== undefined) {
@@ -442,4 +465,27 @@ async function body(req: IncomingMessage): Promise<string> {
   let data = '';
   for await (const chunk of req) data += String(chunk);
   return data;
+}
+
+/** A multipart body: text fields as strings, files read into memory. */
+async function multipart(
+  req: IncomingMessage,
+): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  const form = await new Response(Buffer.concat(chunks), {
+    headers: { 'Content-Type': req.headers['content-type'] ?? '' },
+  }).formData();
+  const fields: Record<string, unknown> = {};
+  for (const [name, value] of form.entries()) {
+    fields[name] =
+      typeof value === 'string'
+        ? value
+        : {
+            name: value.name,
+            type: value.type,
+            data: Buffer.from(await value.arrayBuffer()),
+          };
+  }
+  return fields;
 }

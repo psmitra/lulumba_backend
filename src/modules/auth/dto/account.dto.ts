@@ -68,8 +68,9 @@ export class AccountResponseDto {
 }
 
 /**
- * Send only the fields to change. Email, password and picture are changed
- * on GhanaWorks itself. Changing `countryId` without `stateId` clears the
+ * Send only the fields to change. The picture has its own endpoint
+ * (/auth/account/image); email and password are changed on GhanaWorks
+ * itself. Changing `countryId` without `stateId` clears the
  * state; a `stateId` must belong to the (new or current) country.
  */
 export class UpdateAccountDto {

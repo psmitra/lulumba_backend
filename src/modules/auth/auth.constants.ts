@@ -50,6 +50,13 @@ export const SESSION_COOKIE = {
  */
 export const LOGIN_SESSION_RECHECK_MS = 60_000;
 
+/** Profile picture limits, as GhanaWorks' (it also wants 600x600 or more). */
+export const PICTURE_MAX_BYTES = 10 * 1024 * 1024;
+export const PICTURE_MIME_TYPES: readonly string[] = [
+  'image/jpeg',
+  'image/png',
+];
+
 /**
  * Rate limit for email + password sign-in and sign-up: AUTH_THROTTLE_LIMIT
  * per minute per IP (validated at startup, default 10).

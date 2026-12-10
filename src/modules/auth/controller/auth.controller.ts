@@ -13,6 +13,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   HttpCode,
@@ -23,14 +24,18 @@ import {
   Req,
   Res,
   UnauthorizedException,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBody,
   ApiConsumes,
   ApiCreatedResponse,
   ApiExcludeEndpoint,
+  ApiExtraModels,
   ApiFoundResponse,
   ApiNoContentResponse,
   ApiOkResponse,
@@ -38,14 +43,17 @@ import {
   ApiQuery,
   ApiSecurity,
   ApiTags,
+  getSchemaPath,
 } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import { decodeJwt } from 'jose';
+import { memoryStorage } from 'multer';
 import {
   AUTH_THROTTLE,
   CSRF_HEADER,
   OAUTH_COOKIE,
+  PICTURE_MAX_BYTES,
   REFRESH_COOKIE,
   SESSION_COOKIE,
 } from '../auth.constants.js';
@@ -55,13 +63,22 @@ import { AccessTokenResponseDto } from '../dto/access-token-response.dto.js';
 import { AccountResponseDto, UpdateAccountDto } from '../dto/account.dto.js';
 import { PasswordLoginDto } from '../dto/password-login.dto.js';
 import { SignupResponseDto } from '../dto/signup-response.dto.js';
-import { SignupDto } from '../dto/signup.dto.js';
+import { SignupDto, SignupWithImageDto } from '../dto/signup.dto.js';
 import { GhanaWorksError } from '../ghanaworks/ghanaworks.client.js';
 import type { TokenSet } from '../ghanaworks/ghanaworks.client.js';
 import { CsrfGuard } from '../guards/csrf.guard.js';
 import type { AuthContext } from '../interfaces/auth-context.interface.js';
 import { AuthService } from '../service/auth.service.js';
 import type { LoginResult, SessionToken } from '../service/auth.service.js';
+
+/** Reads a profile picture, the multipart file `image`, if there is one. */
+const PictureUpload = () =>
+  UseInterceptors(
+    FileInterceptor('image', {
+      storage: memoryStorage(),
+      limits: { files: 1, fileSize: PICTURE_MAX_BYTES },
+    }),
+  );
 
 @ApiTags('auth')
 @ApiErrorResponses(HttpStatus.TOO_MANY_REQUESTS)
@@ -239,11 +256,19 @@ export class AuthController {
   @UseGuards(CsrfGuard)
   @Throttle(AUTH_THROTTLE)
   @Post('signup')
+  @PictureUpload()
+  @ApiExtraModels(SignupDto, SignupWithImageDto)
+  @ApiConsumes('application/json', 'multipart/form-data')
+  @ApiBody({
+    // Swagger can't give each content type its own schema here.
+    schema: { $ref: getSchemaPath(SignupWithImageDto) },
+  })
   @ApiOperation({
     summary: 'Create a GhanaWorks account and sign in',
     description:
       'The account is a normal GhanaWorks user, usable on GhanaWorks and ' +
-      'every portal. `400` lists field errors in `error.details` (e.g. ' +
+      'every portal. Send JSON, or multipart/form-data to add a profile ' +
+      'picture (`image`). `400` lists field errors in `error.details` (e.g. ' +
       '`email`: already taken). On `201` with `signedIn: true` the ' +
       `\`${SESSION_COOKIE.name}\` cookie is set; with \`signedIn: false\` the ` +
       'account was created but sign-in failed: show the sign-in form. Must ' +
@@ -251,12 +276,18 @@ export class AuthController {
   })
   @ApiSecurity({ [SWAGGER_AUTH.csrf]: [] })
   @ApiCreatedResponse({ type: SignupResponseDto })
-  @ApiErrorResponses(HttpStatus.BAD_REQUEST, HttpStatus.SERVICE_UNAVAILABLE)
+  @ApiErrorResponses(
+    HttpStatus.BAD_REQUEST,
+    HttpStatus.PAYLOAD_TOO_LARGE,
+    HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
   async signup(
     @Body() body: SignupDto,
+    @UploadedFile() image: Express.Multer.File | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<ApiResponse<SignupResponseDto>> {
-    const session = await this.auth.signup(body);
+    const session = await this.auth.signup(body, image?.buffer);
     if (!session) {
       return successResponse({ signedIn: false }, 'Account created');
     }
@@ -366,6 +397,55 @@ export class AuthController {
     @Body() body: UpdateAccountDto,
   ): Promise<ApiResponse<AccountResponseDto>> {
     return successResponse(await this.auth.updateAccount(auth, body));
+  }
+
+  @Post('account/image')
+  @HttpCode(HttpStatus.OK)
+  @PictureUpload()
+  @ApiOperation({
+    summary: 'Set or change the profile picture',
+    description:
+      'Saved in GhanaWorks, so every portal sees it, and on the social ' +
+      'profile (`avatarUrl`). JPEG or PNG, at least 600x600, at most 10 MB; ' +
+      'GhanaWorks crops it to 600x600. `400`: missing or too small. ' +
+      '`403`: the session predates account editing, sign out and in again.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['image'],
+      properties: { image: { type: 'string', format: 'binary' } },
+    },
+  })
+  @ApiSuccessResponse(AccountResponseDto)
+  @ApiErrorResponses(
+    HttpStatus.BAD_REQUEST,
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.PAYLOAD_TOO_LARGE,
+    HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
+  async updatePicture(
+    @CurrentAuth() auth: AuthContext,
+    @UploadedFile() image: Express.Multer.File | undefined,
+  ): Promise<ApiResponse<AccountResponseDto>> {
+    return successResponse(await this.auth.updatePicture(auth, image?.buffer));
+  }
+
+  @Delete('account/image')
+  @ApiOperation({ summary: 'Remove the profile picture' })
+  @ApiSuccessResponse(AccountResponseDto)
+  @ApiErrorResponses(
+    HttpStatus.UNAUTHORIZED,
+    HttpStatus.FORBIDDEN,
+    HttpStatus.SERVICE_UNAVAILABLE,
+  )
+  async removePicture(
+    @CurrentAuth() auth: AuthContext,
+  ): Promise<ApiResponse<AccountResponseDto>> {
+    return successResponse(await this.auth.removePicture(auth));
   }
 
   /** Logs out of the social app, GhanaWorks and every other portal. */
