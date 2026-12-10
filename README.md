@@ -80,6 +80,8 @@ All routes live under `/api/v1` (e.g. `GET /api/v1/posts`), except `GET /health`
 | `POST /api/v1/auth/logout` | React | Logs out here, in GhanaWorks and in every portal |
 | `POST /api/v1/auth/backchannel-logout` | GhanaWorks | Register this URL as the client's `--logout-url` |
 
+`GET /api/v1/countries` (no sign-in needed) lists GhanaWorks' countries with their flags and national anthem (`anthemUrl`, an MP3 on GhanaWorks); each `id` is the `countryId` for signup and account. It is cached for an hour, and the last list is served while GhanaWorks is down.
+
 React keeps the access token in memory and sends `Authorization: Bearer <token>`. Every route needs it unless marked `@Public()`. Tokens are verified with GhanaWorks' JWKS, and tokens issued before the user's last logout are rejected. A token whose `aud` is `GHANAWORKS_CLIENT_ID` came from the GhanaWorks sign-in; any other token is only accepted if our password login or signup issued it (recorded in `login_sessions`). Those tokens last 30 days with no refresh token, and GhanaWorks sends us no back-channel logout for them, so they are re-checked with GhanaWorks `/api/v1/auth/me` at most once a minute: a logout on GhanaWorks or another portal ends them here within a minute.
 
 **On app load React calls `POST /api/v1/auth/refresh`** (this is the hand-off's "gate the app on `/auth/me`"):

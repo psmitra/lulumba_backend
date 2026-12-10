@@ -12,6 +12,6 @@ import { AuthService } from './service/auth.service.js';
   controllers: [AuthController],
   providers: [AuthService, GhanaWorksClient, CsrfGuard, JwtAuthGuard],
   // JwtAuthGuard is registered globally in AppModule, after the throttler.
-  exports: [JwtAuthGuard],
+  exports: [GhanaWorksClient, JwtAuthGuard],
 })
 export class AuthModule {}

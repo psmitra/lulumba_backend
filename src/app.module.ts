@@ -10,6 +10,7 @@ import { FollowModule } from '@modules/follow/follow.module.js';
 import { JwtAuthGuard } from '@modules/auth/guards/jwt-auth.guard.js';
 import { BookmarksModule } from '@modules/bookmarks/bookmarks.module.js';
 import { CommentsModule } from '@modules/comments/comments.module.js';
+import { CountriesModule } from '@modules/countries/countries.module.js';
 import { FeedModule } from '@modules/feed/feed.module.js';
 import { GifsModule } from '@modules/gifs/gifs.module.js';
 import { LikesModule } from '@modules/likes/likes.module.js';
@@ -58,6 +59,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     StorageModule,
     AuthModule,
     ProfilesModule,
+    CountriesModule,
     UsersModule,
     FollowModule,
     PostsModule,

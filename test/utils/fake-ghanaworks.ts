@@ -21,6 +21,44 @@ const LOGIN_SCOPES = [
 ];
 const KID = 'gw-test';
 
+const ASSETS = 'https://ghanaworks.test/assets';
+
+/** GET /api/v1/countries; the second one has no files on the server. */
+const COUNTRIES = [
+  {
+    id: 21,
+    name: 'Ghana',
+    iso_code: 'GH',
+    currency: 'GHS',
+    logo_path: 'assets/country-logo/ghana.png',
+    logo_url: `${ASSETS}/country-logo/ghana.png`,
+    flag_gif_path: 'assets/flag-gif/ghana-flag.gif',
+    flag_gif_url: `${ASSETS}/flag-gif/ghana-flag.gif`,
+    flag_small_gif_path: 'assets/flag-small/ghana-flag.gif',
+    flag_small_gif_url: `${ASSETS}/flag-small/ghana-flag.gif`,
+    flag_webp_path: 'assets/flag-webp/ghana-flag.webp',
+    flag_webp_url: `${ASSETS}/flag-webp/ghana-flag.webp`,
+    anthem_path: 'assets/national-anthem/ghana-flag.mp3',
+    anthem_url: `${ASSETS}/national-anthem/ghana-flag.mp3`,
+  },
+  {
+    id: 2,
+    name: 'Atlantis',
+    iso_code: null,
+    currency: null,
+    logo_path: null,
+    logo_url: null,
+    flag_gif_path: null,
+    flag_gif_url: null,
+    flag_small_gif_path: null,
+    flag_small_gif_url: null,
+    flag_webp_path: null,
+    flag_webp_url: null,
+    anthem_path: null,
+    anthem_url: null,
+  },
+];
+
 interface PendingCode {
   user: GhanaWorksUser;
   codeChallenge: string;
@@ -31,13 +69,15 @@ interface PendingCode {
  * In-process stand-in for GhanaWorks, implementing the endpoints of its SSO
  * guide (/oauth/token, /api/v1/auth/me, /api/v1/auth/logout, JWKS) and of
  * its first-party API (POST /api/v1/auth/login, PATCH /api/v1/auth/me,
- * POST /api/v1/users).
+ * POST /api/v1/users, GET /api/v1/countries).
  */
 export class FakeGhanaWorks {
   readonly privateKey: KeyObject;
   readonly logoutCalls: string[] = [];
   /** Bodies GhanaWorks received on POST /api/v1/users. */
   readonly createdUsers: Record<string, unknown>[] = [];
+  /** Answers given on GET /api/v1/countries. */
+  countryRequests = 0;
   /** client_credentials tokens issued. */
   serverTokensIssued = 0;
   /** User ids for accounts created through POST /api/v1/users. */
@@ -184,6 +224,10 @@ export class FakeGhanaWorks {
     }
     if (url.pathname === '/api/v1/auth/login' && req.method === 'POST') {
       return this.passwordLogin(JSON.parse(await body(req)), res);
+    }
+    if (url.pathname === '/api/v1/countries' && req.method === 'GET') {
+      this.countryRequests += 1;
+      return json(res, 200, { data: COUNTRIES });
     }
     if (url.pathname === '/api/v1/users' && req.method === 'POST') {
       if (!bearer || !this.serverTokens.has(bearer)) {

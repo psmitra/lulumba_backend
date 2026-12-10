@@ -39,6 +39,19 @@ export interface PasswordLoginResult {
   user: GhanaWorksUser;
 }
 
+/** A country of GET /api/v1/countries (fields this app relies on). */
+export interface GhanaWorksCountry {
+  id: number;
+  name: string;
+  iso_code?: string | null;
+  currency?: string | null;
+  logo_url?: string | null;
+  flag_webp_url?: string | null;
+  flag_gif_url?: string | null;
+  flag_small_gif_url?: string | null;
+  anthem_url?: string | null;
+}
+
 /** Body of POST /api/v1/users (GhanaWorks' field names). */
 export interface CreateUserInput {
   fname: string;
@@ -253,6 +266,17 @@ export class GhanaWorksClient {
       body: JSON.stringify({ email, password }),
     });
     return (await response.json()) as PasswordLoginResult;
+  }
+
+  /** GET /api/v1/countries (public): every country, in GhanaWorks' order. */
+  async countries(): Promise<GhanaWorksCountry[]> {
+    const path = '/api/v1/countries';
+    const response = await this.request(path, { headers: {} });
+    const body = (await response.json()) as { data?: GhanaWorksCountry[] };
+    if (!Array.isArray(body.data)) {
+      throw new GhanaWorksError(response.status, path, 'unexpected_body');
+    }
+    return body.data;
   }
 
   /**

@@ -34,6 +34,24 @@ export function ApiSuccessResponse(
   );
 }
 
+/** Documents `successResponse(list)`: `data` is every `model`, unpaged. */
+export function ApiSuccessListResponse(
+  model: Type<unknown>,
+  { status = HttpStatus.OK, description }: SuccessOptions = {},
+) {
+  return applyDecorators(
+    ApiExtraModels(model),
+    ApiResponse({
+      status,
+      description,
+      schema: envelope(
+        { type: 'array', items: { $ref: getSchemaPath(model) } },
+        { type: 'null' },
+      ),
+    }),
+  );
+}
+
 /** Documents `paginatedResponse(result)`: `data` is a page of `model`. */
 export function ApiPaginatedResponse(
   model: Type<unknown>,
