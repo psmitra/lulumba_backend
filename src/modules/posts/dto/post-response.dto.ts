@@ -36,7 +36,7 @@ export class AttachmentResponseDto {
     nullable: true,
     format: 'uri',
     description:
-      'The copy with the logo, app name and creator @username, for ' +
+      'The copy with the logo and creator @username, for ' +
       '"Download with watermark" (videos: full size MP4; photos: JPEG, at ' +
       'most 1080px; documents: PDF or DOCX, on every page). Null while it ' +
       'is still being made, or could not be: then use GET/POST ' +

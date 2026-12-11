@@ -147,7 +147,6 @@ export class MediaProcessingWorker
   private readonly maxAttempts: number;
   private readonly configuredLogo?: string;
   private readonly configuredFont?: string;
-  private readonly title: string;
   private readonly storageDriver: string;
 
   private logo: string | null = null;
@@ -179,7 +178,6 @@ export class MediaProcessingWorker
     this.maxAttempts = config.get('WATERMARK_MAX_ATTEMPTS', { infer: true });
     this.configuredLogo = config.get('WATERMARK_LOGO_PATH', { infer: true });
     this.configuredFont = config.get('WATERMARK_FONT_PATH', { infer: true });
-    this.title = config.get('APP_NAME', { infer: true });
     this.storageDriver = config.get('STORAGE_DRIVER', { infer: true });
   }
 
@@ -590,7 +588,6 @@ export class MediaProcessingWorker
     const handle = job.options?.includeCreatorUsername
       ? await this.handleOf(source.ownerId)
       : null;
-    await writeFile(join(dir, 'title.txt'), this.title);
     if (handle) {
       await writeFile(join(dir, 'handle.txt'), handle);
     }
@@ -605,9 +602,7 @@ export class MediaProcessingWorker
     return {
       width: size.width,
       height: size.height,
-      title: this.title,
       handle,
-      titleFile: 'title.txt',
       handleFile: 'handle.txt',
       logoFile,
       fontFile,

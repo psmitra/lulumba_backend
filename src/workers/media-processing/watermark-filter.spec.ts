@@ -19,11 +19,9 @@ import {
 const base: WatermarkLayoutInput = {
   width: 1920,
   height: 1080,
-  title: 'Lumumba',
   handle: '@studiogreen',
   inputFile: 'input.mp4',
   outputFile: 'output.mp4',
-  titleFile: 'title.txt',
   handleFile: 'handle.txt',
   logoFile: null,
   fontFile: null,
@@ -36,29 +34,28 @@ describe('watermarkLayout', () => {
     const landscape = watermarkLayout(base);
     const portrait = watermarkLayout({ ...base, width: 1080, height: 1920 });
     expect(portrait).toEqual(landscape);
-    expect(landscape.titleSize).toBe(54);
+    expect(landscape.logoHeight).toBe(102);
   });
 
   it('keeps text readable on tiny videos', () => {
     const tiny = watermarkLayout({ ...base, width: 96, height: 64 });
-    expect(tiny.titleSize).toBeGreaterThanOrEqual(12);
+    expect(tiny.logoHeight).toBeGreaterThanOrEqual(24);
     expect(tiny.handleSize).toBeGreaterThanOrEqual(10);
   });
 });
 
 describe('buildWatermarkArgs', () => {
-  it('draws the title and the handle, reading text from files', () => {
+  it('draws only the handle, reading it from a file', () => {
     const graph = graphOf(buildWatermarkArgs(base));
-    expect(graph).toContain('drawtext=textfile=title.txt:expansion=none');
     expect(graph).toContain('drawtext=textfile=handle.txt:expansion=none');
+    expect(graph.match(/drawtext=/g)).toHaveLength(1);
     expect(graph).not.toContain('studiogreen');
     expect(graph).toMatch(/format=yuv420p\[v\]$/);
   });
 
   it('leaves the handle out when the creator has no username', () => {
     const graph = graphOf(buildWatermarkArgs({ ...base, handle: null }));
-    expect(graph).toContain('title.txt');
-    expect(graph).not.toContain('handle.txt');
+    expect(graph).not.toContain('drawtext');
   });
 
   it('adds the logo as a second input with an overlay', () => {
@@ -97,7 +94,7 @@ describe('buildImageWatermarkArgs', () => {
       graph.startsWith('[0:v]transpose=1,scale=810:1080,format=rgba[img];'),
     ).toBe(true);
     expect(graph).toContain('color=c=white:s=810x1080');
-    expect(graph).toContain('drawtext=textfile=title.txt');
+    expect(graph).toContain('drawtext=textfile=handle.txt');
     expect(graph.endsWith('format=yuvj420p[v]')).toBe(true);
     // FFmpeg must not rotate it a second time.
     expect(args.indexOf('-noautorotate')).toBeLessThan(args.indexOf('-i'));
@@ -164,7 +161,6 @@ describe.skipIf(!hasFfmpeg)('with FFmpeg', () => {
       ],
       { cwd: dir },
     );
-    await writeFile(join(dir, 'title.txt'), 'Lumumba');
     await writeFile(join(dir, 'handle.txt'), '@studiogreen');
   }, 60_000);
 

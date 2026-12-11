@@ -1,9 +1,8 @@
 /**
  * Builds the FFmpeg arguments that draw the watermark: an optional logo,
- * then the app name with the creator's @username under it, in the
- * bottom-right corner:
+ * then the creator's @username, in the bottom-right corner:
  *
- *        ┌────┐ Lumumba
+ *        ┌────┐
  *        │logo│ @studiogreen
  *        └────┘
  *
@@ -19,11 +18,9 @@ export interface WatermarkDrawing {
   /** Size of the frame the watermark is drawn on (upright). */
   width: number;
   height: number;
-  /** Text lines; the second is skipped when null. */
-  title: string;
+  /** The creator's @username; left out when null. */
   handle: string | null;
   /** Relative file names inside the job folder. */
-  titleFile: string;
   handleFile: string;
   logoFile: string | null;
   fontFile: string | null;
@@ -54,11 +51,11 @@ export interface BadgeInput extends WatermarkDrawing {
 /** Same files and text sizes for every frame; scaled to the short side. */
 export interface WatermarkLayout {
   margin: number;
+  /** Space between the logo and the text. */
   gap: number;
-  titleSize: number;
   handleSize: number;
   logoHeight: number;
-  /** Estimated width of the text column, so the logo sits left of it. */
+  /** Estimated width of the text, so the logo sits left of it. */
   textWidth: number;
 }
 
@@ -68,24 +65,15 @@ const GLYPH_WIDTH = 0.62;
 
 export function watermarkLayout(input: WatermarkDrawing): WatermarkLayout {
   const short = Math.max(1, Math.min(input.width, input.height));
-  const titleSize = Math.max(12, Math.round(short * 0.05));
   const handleSize = Math.max(10, Math.round(short * 0.036));
-  const gap = Math.max(2, Math.round(short * 0.008));
-  const lines = [{ text: input.title, size: titleSize }];
-  if (input.handle) {
-    lines.push({ text: input.handle, size: handleSize });
-  }
-  const textWidth = Math.ceil(
-    Math.max(...lines.map(({ text, size }) => text.length * size)) *
-      GLYPH_WIDTH,
-  );
   return {
     margin: Math.max(8, Math.round(short * 0.035)),
-    gap,
-    titleSize,
+    gap: input.handle ? Math.max(4, Math.round(short * 0.016)) : 0,
     handleSize,
-    logoHeight: input.handle ? titleSize + gap + handleSize : titleSize * 1.4,
-    textWidth,
+    logoHeight: Math.max(24, Math.round(short * 0.094)),
+    textWidth: Math.ceil(
+      (input.handle?.length ?? 0) * handleSize * GLYPH_WIDTH,
+    ),
   };
 }
 
@@ -125,39 +113,30 @@ function watermarkGraph(
   finish: string[],
   style: WatermarkStyle = ON_PICTURES,
 ): string[] {
-  const layout = watermarkLayout(input);
-  const { margin, gap, titleSize, handleSize, textWidth } = layout;
-  const logoHeight = Math.round(layout.logoHeight);
+  const { margin, gap, handleSize, logoHeight, textWidth } =
+    watermarkLayout(input);
 
-  // Bottom edge of the text block, measured from the bottom of the frame.
-  const handleY = input.handle ? `h-${margin}-${handleSize}` : null;
-  const titleY = input.handle
-    ? `h-${margin}-${handleSize}-${gap}-${titleSize}`
-    : `h-${margin}-${titleSize}`;
-  const textX = `w-${margin}-${textWidth}`;
+  // Level with the middle of the logo, or at the bottom without one.
+  const handleTop = input.logoFile
+    ? Math.round((logoHeight + handleSize) / 2)
+    : handleSize;
+  const handle = [
+    `drawtext=textfile=${input.handleFile}`,
+    'expansion=none',
+    ...(input.fontFile ? [`fontfile=${input.fontFile}`] : []),
+    `fontsize=${handleSize}`,
+    `fontcolor=${style.text}`,
+    ...style.edge(Math.max(1, Math.round(handleSize / 16))),
+    `x=w-${margin}-${textWidth}`,
+    `y=h-${margin}-${handleTop}`,
+  ].join(':');
 
-  const text = (file: string, size: number, y: string) =>
-    [
-      `drawtext=textfile=${file}`,
-      'expansion=none',
-      ...(input.fontFile ? [`fontfile=${input.fontFile}`] : []),
-      `fontsize=${size}`,
-      `fontcolor=${style.text}`,
-      ...style.edge(Math.max(1, Math.round(size / 16))),
-      `x=${textX}`,
-      `y=${y}`,
-    ].join(':');
-
-  const filters = [
-    text(input.titleFile, titleSize, titleY),
-    ...(handleY ? [text(input.handleFile, handleSize, handleY)] : []),
-    ...finish,
-  ].join(',');
+  const filters = [...(input.handle ? [handle] : []), ...finish].join(',');
 
   return input.logoFile
     ? [
         `[${labels.logo}]scale=-1:${logoHeight}[logo]`,
-        `[${labels.source}][logo]overlay=x=W-${margin}-${textWidth}-${gap * 2}-w` +
+        `[${labels.source}][logo]overlay=x=W-${margin}-${textWidth}-${gap}-w` +
           `:y=H-${margin}-h${style.overlay}[base]`,
         `[base]${filters}[${labels.out}]`,
       ]
@@ -255,13 +234,12 @@ const BADGE_OPACITY = 0.8;
 export function buildBadgeArgs(input: BadgeInput): string[] {
   const drawing = { ...input, width: BADGE_FRAME, height: BADGE_FRAME };
   const layout = watermarkLayout(drawing);
-  const logoHeight = Math.round(layout.logoHeight);
   const logoWidth = input.logo
-    ? Math.ceil((input.logo.width / input.logo.height) * logoHeight) +
-      layout.gap * 2
+    ? Math.ceil((input.logo.width / input.logo.height) * layout.logoHeight) +
+      layout.gap
     : 0;
   const width = logoWidth + layout.textWidth + layout.margin * 2;
-  const height = logoHeight + layout.margin * 2;
+  const height = layout.logoHeight + layout.margin * 2;
   const graph = [
     `color=c=white@0.0:s=${width}x${height},format=rgba[src]`,
     ...watermarkGraph(

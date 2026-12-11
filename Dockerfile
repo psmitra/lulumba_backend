@@ -47,7 +47,7 @@ ENV NODE_ENV=production \
     FFMPEG_PATH=ffmpeg \
     FFPROBE_PATH=ffprobe \
     WATERMARK_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf \
-    WATERMARK_LOGO_PATH=/app/assets/watermark/logo-test.png
+    WATERMARK_LOGO_PATH=/app/assets/watermark/lumumba-logo-dark.png
 
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
