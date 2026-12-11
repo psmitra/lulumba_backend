@@ -31,6 +31,7 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
+import { DOCUMENT_KINDS, stampDocument } from './document-watermark.js';
 import { FfmpegError, isAvailable, probe, probeImage, run } from './ffmpeg.js';
 import {
   fitWithin,
@@ -49,8 +50,10 @@ import {
   thumbnailSeekSeconds,
 } from './thumbnail.js';
 import {
+  buildBadgeArgs,
   buildImageWatermarkArgs,
   buildWatermarkArgs,
+  BADGE_FRAME,
   watermarkedFileName,
   type WatermarkDrawing,
 } from './watermark-filter.js';
@@ -61,6 +64,8 @@ const POLL_MS = 3_000;
 const SWEEP_MS = 5 * 60_000;
 /** Longest side of a photo's watermarked copy, in pixels. */
 const IMAGE_MAX_SIDE = 1080;
+/** A document that takes longer than this to stamp is given up on. */
+const DOCUMENT_TIMEOUT_MS = 3 * 60_000;
 
 // Fonts tried when WATERMARK_FONT_PATH is not set: FFmpeg's own default
 // needs fontconfig, which Windows builds often lack.
@@ -90,6 +95,7 @@ const INPUT_EXTENSION: Record<string, string> = {
   'image/jxl': 'jxl',
   'image/bmp': 'bmp',
   'image/tiff': 'tiff',
+  ...DOCUMENT_KINDS,
 };
 
 /** The original each job type works on. */
@@ -97,6 +103,7 @@ const SOURCE_TYPE: Record<VideoJobType, MediaType> = {
   [VideoJobType.Watermark]: MediaType.Video,
   [VideoJobType.Renditions]: MediaType.Video,
   [VideoJobType.ImageWatermark]: MediaType.Image,
+  [VideoJobType.DocumentWatermark]: MediaType.Document,
   [VideoJobType.Thumbnail]: MediaType.Video,
 };
 
@@ -119,6 +126,7 @@ class JobFailure extends Error {
  * - `renditions`: clean 360p / 480p / 720p MP4s of a video, up to its own
  *   size, for slower connections;
  * - `image_watermark`: watermarked JPEG of a photo, at most 1080px;
+ * - `document_watermark`: PDF or Word document, watermarked on every page;
  * - `thumbnail`: JPEG preview of a video, at most 720px, stored as the
  *   video's own `thumbnailKey`.
  *
@@ -318,7 +326,8 @@ export class MediaProcessingWorker
     }
     if (
       job.jobType === VideoJobType.Watermark ||
-      job.jobType === VideoJobType.ImageWatermark
+      job.jobType === VideoJobType.ImageWatermark ||
+      job.jobType === VideoJobType.DocumentWatermark
     ) {
       // A copy from an earlier try that was saved but not marked completed.
       const existing = await this.media.findDerivative(
@@ -342,6 +351,8 @@ export class MediaProcessingWorker
           return await this.makeRenditions(context);
         case VideoJobType.ImageWatermark:
           return await this.makeImageWatermark(context);
+        case VideoJobType.DocumentWatermark:
+          return await this.makeDocumentWatermark(context);
         case VideoJobType.Thumbnail:
           await this.makeThumbnail(context);
           return undefined;
@@ -473,6 +484,53 @@ export class MediaProcessingWorker
       fileName: watermarkedFileName(source.fileName, 'jpg'),
       width: size.width,
       height: size.height,
+    });
+  }
+
+  /** The same PDF or DOCX with the watermark on every page. */
+  private async makeDocumentWatermark(
+    context: JobContext,
+  ): Promise<MediaEntity> {
+    const { job, source, dir, inputFile, signal } = context;
+    const kind = DOCUMENT_KINDS[source.mimeType];
+    if (!kind) {
+      throw new JobFailure('unsupported_document', false, source.mimeType);
+    }
+
+    const drawing = await this.prepareDrawing(job, source, dir, {
+      width: BADGE_FRAME,
+      height: BADGE_FRAME,
+    });
+    const logo = drawing.logoFile
+      ? await probeImage(this.ffprobe, join(dir, drawing.logoFile), { signal })
+      : null;
+    await this.encode(
+      buildBadgeArgs({ ...drawing, logo, outputFile: 'badge.png' }),
+      dir,
+      signal,
+      true,
+    );
+
+    const outputFile = `output.${kind}`;
+    await stampDocument(
+      kind,
+      { input: inputFile, badge: 'badge.png', output: outputFile },
+      { cwd: dir, timeoutMs: DOCUMENT_TIMEOUT_MS, signal },
+    ).catch((error: FfmpegError) => {
+      // Password-protected or damaged: the next try would fail too.
+      throw new JobFailure(
+        error.timedOut ? 'timeout' : 'unsupported_document',
+        false,
+        `${error.message}\n${error.stderr ?? ''}`.trim(),
+      );
+    });
+    return this.save(source, join(dir, outputFile), {
+      mediaType: MediaType.Document,
+      variant: MediaVariant.Watermarked,
+      folder: StorageFolder.PostDocuments,
+      extension: kind,
+      mimeType: source.mimeType,
+      fileName: watermarkedFileName(source.fileName, kind),
     });
   }
 
@@ -681,8 +739,8 @@ interface OutputFile {
   extension: string;
   mimeType: string;
   fileName: string;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
   durationSeconds?: number;
   quality?: number;
 }

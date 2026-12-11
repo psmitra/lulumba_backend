@@ -16,6 +16,8 @@ export interface RunOptions {
   cwd?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** The whole environment; this process's when not given. */
+  env?: NodeJS.ProcessEnv;
 }
 
 const STDERR_TAIL = 4000;
@@ -36,6 +38,7 @@ export function run(
     }
     const child = spawn(command, args, {
       cwd: options.cwd,
+      env: options.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });

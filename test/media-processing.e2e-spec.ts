@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PDFDocument, PDFName } from 'pdf-lib';
 import request from 'supertest';
 import {
   isAvailable,
@@ -12,7 +13,7 @@ import { jpegWithOrientation } from './utils/exif-jpeg.js';
 import { startTestApp, type TestApp } from './utils/test-app.js';
 
 /**
- * The whole flow with the real FFmpeg worker: upload a video or a photo, wait
+ * The whole flow with the real FFmpeg worker: upload a video, a photo or a script, wait
  * for the background copies, check they are real files of the right size.
  * Skipped where FFmpeg is not installed.
  */
@@ -216,5 +217,60 @@ describe.skipIf(!hasFfmpeg)('media processing worker', () => {
       width: 240,
       height: 320,
     });
+  }, 90_000);
+
+  async function uploadScript(file: Uint8Array, name: string, token: string) {
+    const uploaded = await request(t.http)
+      .post('/api/v1/media/uploads')
+      .set({ Authorization: `Bearer ${token}` })
+      .field('mediaType', 'document')
+      .attach('file', Buffer.from(file), name)
+      .expect(201);
+    return uploaded.body.data.id as string;
+  }
+
+  it('watermarks every page of a script, and shows it on the post', async () => {
+    const user = await owner(`studio${++users}`);
+    const pdf = await PDFDocument.create();
+    pdf.addPage().drawText('INT. HOUSE - DAY');
+    pdf.addPage([842, 595]).drawText('EXT. GARDEN - NIGHT');
+    const id = await uploadScript(await pdf.save(), 'Draft 1.pdf', user.token);
+
+    const state = await waitForWatermark(id, user.token);
+    expect(state).toMatchObject({
+      status: 'ready',
+      fileName: 'Draft 1-watermarked.pdf',
+    });
+    const copy = await storedCopy(state.downloadUrl!, 'copy.pdf');
+    expect(copy.mimeType).toBe('application/pdf');
+    const pages = (await PDFDocument.load(copy.file)).getPages();
+    expect(pages).toHaveLength(2);
+    for (const page of pages) {
+      const images = page.node.Resources()?.lookup(PDFName.of('XObject'));
+      expect(String(images)).toContain('Image');
+    }
+
+    const post = await request(t.http)
+      .post('/api/v1/posts')
+      .set({ Authorization: `Bearer ${user.token}` })
+      .send({
+        visibility: 'public',
+        attachments: [{ mediaId: id, sortOrder: 0 }],
+      })
+      .expect(201);
+    expect(post.body.data.attachments[0]).toMatchObject({
+      mediaType: 'document',
+      watermarkedUrl: state.downloadUrl,
+    });
+  }, 90_000);
+
+  it('reports a script that cannot be watermarked, keeping the original', async () => {
+    const user = await owner(`studio${++users}`);
+    const broken = Buffer.concat([
+      Buffer.from('%PDF-1.4\n'),
+      Buffer.alloc(2048),
+    ]);
+    const id = await uploadScript(broken, 'broken.pdf', user.token);
+    expect((await waitForWatermark(id, user.token)).status).toBe('failed');
   }, 90_000);
 });

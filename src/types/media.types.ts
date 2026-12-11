@@ -19,7 +19,7 @@ export enum MediaStatus {
 /** An original upload, or a file generated from one. */
 export enum MediaVariant {
   Original = 'original',
-  /** Photo or video with the logo + app name + creator @username. */
+  /** The same file with the logo + app name + creator @username. */
   Watermarked = 'watermarked',
   /** A clean, smaller video (360p, 480p, 720p) for slower connections. */
   Rendition = 'rendition',

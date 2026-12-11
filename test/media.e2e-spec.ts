@@ -519,7 +519,7 @@ describe('/media/:mediaId/watermark', () => {
     ).toBe(3);
   });
 
-  it('is made for photos too, but not for documents', async () => {
+  it('is made for photos and documents too', async () => {
     const owner = await user();
     const { ObjectId } = await import('mongodb');
     const image = await upload(owner.token, pad(PNG_HEADER), 'a.png', 'image');
@@ -541,15 +541,20 @@ describe('/media/:mediaId/watermark', () => {
       'notes.pdf',
       'document',
     ).expect(201);
-    expect(
-      await jobs().countDocuments({
-        sourceMediaId: new ObjectId(doc.body.data.id as string),
+    const docJobs = await jobs()
+      .find({ sourceMediaId: new ObjectId(doc.body.data.id as string) })
+      .toArray();
+    expect(docJobs).toEqual([
+      expect.objectContaining({
+        jobType: 'document_watermark',
+        status: 'queued',
       }),
-    ).toBe(0);
+    ]);
     await request(t.http)
       .get(`/api/v1/media/${doc.body.data.id}/watermark`)
       .set(as(owner.token))
-      .expect(400);
+      .expect(200)
+      .expect(({ body }) => expect(body.data.status).toBe('queued'));
   });
 
   it('lists the thumbnail and the ready playback qualities, smallest first', async () => {

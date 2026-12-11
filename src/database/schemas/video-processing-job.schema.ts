@@ -19,8 +19,8 @@ export const WatermarkOptionsSchema =
   SchemaFactory.createForClass(WatermarkOptions);
 
 /**
- * Background FFmpeg job that makes files from an original upload: a
- * watermarked copy of a video or photo, or a video's smaller renditions.
+ * Background job that makes files from an original upload: its
+ * watermarked copy, or a video's thumbnail or smaller renditions.
  * The original is never modified; each result is a new `media` document
  * (`sourceMediaId` = the original). `outputMediaId` is the watermarked
  * copy, or the largest rendition.

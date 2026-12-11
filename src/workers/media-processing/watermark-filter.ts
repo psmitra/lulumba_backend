@@ -7,7 +7,8 @@
  *        │logo│ @studiogreen
  *        └────┘
  *
- * The same drawing is used for videos and photos. Pure (no I/O) so it can
+ * The same drawing is used for videos, photos and (as a transparent
+ * picture to put on the pages) documents. Pure (no I/O) so it can
  * be unit-tested. File names are relative: FFmpeg runs with its working
  * directory set to the job's temp folder, which keeps Windows paths
  * (`C:\...`) out of the filter graph, where `:` and `\` are special.
@@ -42,6 +43,12 @@ export interface ImageWatermarkInput extends WatermarkDrawing {
    * switched off, so this is the only one applied.
    */
   orient: string[];
+}
+
+export interface BadgeInput extends WatermarkDrawing {
+  /** Size of the logo file; null without one. */
+  logo: { width: number; height: number } | null;
+  outputFile: string;
 }
 
 /** Same files and text sizes for every frame; scaled to the short side. */
@@ -82,6 +89,31 @@ export function watermarkLayout(input: WatermarkDrawing): WatermarkLayout {
   };
 }
 
+interface WatermarkStyle {
+  text: string;
+  /** drawtext options that set the text off, for this thickness. */
+  edge: (thickness: number) => string[];
+  /** Extra options of the overlay filter that places the logo. */
+  overlay: string;
+}
+
+/** White text: pictures can be any colour, so it has a dark shadow. */
+const ON_PICTURES: WatermarkStyle = {
+  text: 'white',
+  edge: (thickness) => [
+    'shadowcolor=black@0.6',
+    `shadowx=${thickness}`,
+    `shadowy=${thickness}`,
+  ],
+  overlay: '',
+};
+/** Dark text for white pages, outlined for dark ones; see-through around. */
+const ON_PAGES: WatermarkStyle = {
+  text: '0x333333',
+  edge: (thickness) => [`borderw=${thickness}`, 'bordercolor=white'],
+  overlay: ':format=auto',
+};
+
 /**
  * The filter graph statements that draw the watermark on the frames
  * labelled `source`, then run `finish`, and label the result `out`. The
@@ -91,6 +123,7 @@ function watermarkGraph(
   input: WatermarkDrawing,
   labels: { source: string; logo: string; out: string },
   finish: string[],
+  style: WatermarkStyle = ON_PICTURES,
 ): string[] {
   const layout = watermarkLayout(input);
   const { margin, gap, titleSize, handleSize, textWidth } = layout;
@@ -109,10 +142,8 @@ function watermarkGraph(
       'expansion=none',
       ...(input.fontFile ? [`fontfile=${input.fontFile}`] : []),
       `fontsize=${size}`,
-      'fontcolor=white',
-      'shadowcolor=black@0.6',
-      `shadowx=${Math.max(1, Math.round(size / 16))}`,
-      `shadowy=${Math.max(1, Math.round(size / 16))}`,
+      `fontcolor=${style.text}`,
+      ...style.edge(Math.max(1, Math.round(size / 16))),
       `x=${textX}`,
       `y=${y}`,
     ].join(':');
@@ -127,7 +158,7 @@ function watermarkGraph(
     ? [
         `[${labels.logo}]scale=-1:${logoHeight}[logo]`,
         `[${labels.source}][logo]overlay=x=W-${margin}-${textWidth}-${gap * 2}-w` +
-          `:y=H-${margin}-h[base]`,
+          `:y=H-${margin}-h${style.overlay}[base]`,
         `[base]${filters}[${labels.out}]`,
       ]
     : [`[${labels.source}]${filters}[${labels.out}]`];
@@ -213,7 +244,51 @@ export function buildImageWatermarkArgs(input: ImageWatermarkInput): string[] {
   ];
 }
 
-/** `holiday.mov` → `holiday-watermarked.mp4` (or `.jpg` for photos). */
+/** Frame the badge is drawn for; document-stamp.ts scales it to the page. */
+export const BADGE_FRAME = 1000;
+const BADGE_OPACITY = 0.8;
+
+/**
+ * The watermark alone, as a transparent PNG to put in the bottom-right
+ * corner of a page (its margins are included).
+ */
+export function buildBadgeArgs(input: BadgeInput): string[] {
+  const drawing = { ...input, width: BADGE_FRAME, height: BADGE_FRAME };
+  const layout = watermarkLayout(drawing);
+  const logoHeight = Math.round(layout.logoHeight);
+  const logoWidth = input.logo
+    ? Math.ceil((input.logo.width / input.logo.height) * logoHeight) +
+      layout.gap * 2
+    : 0;
+  const width = logoWidth + layout.textWidth + layout.margin * 2;
+  const height = logoHeight + layout.margin * 2;
+  const graph = [
+    `color=c=white@0.0:s=${width}x${height},format=rgba[src]`,
+    ...watermarkGraph(
+      { ...drawing, logoFile: input.logo ? input.logoFile : null },
+      { source: 'src', logo: '0:v', out: 'v' },
+      [`colorchannelmixer=aa=${BADGE_OPACITY}`, 'format=rgba'],
+      ON_PAGES,
+    ),
+  ].join(';');
+  return [
+    '-hide_banner',
+    '-nostdin',
+    '-y',
+    ...(input.logo && input.logoFile ? ['-i', input.logoFile] : []),
+    '-filter_complex',
+    graph,
+    '-map',
+    '[v]',
+    '-frames:v',
+    '1',
+    '-update',
+    '1',
+    input.outputFile,
+  ];
+}
+
+/** `holiday.mov` → `holiday-watermarked.mp4` (photos `.jpg`, documents as they are). */
 export function watermarkedFileName(
   original: string,
   extension = 'mp4',

@@ -149,14 +149,14 @@ export class MediaController {
 
   @Get(':mediaId/watermark')
   @ApiOperation({
-    summary: 'Watermarked copy of a video or photo: status and download URL',
+    summary: 'Watermarked copy of an upload: status and download URL',
     description:
       'For "Download with watermark". The copy (logo + creator @username) ' +
-      'is made in the background as soon as a video or photo is uploaded ' +
-      '(videos: full-size MP4; photos: JPEG, at most 1080px). While it is ' +
-      '`queued` or `processing`, ask again every few seconds. Read-only: ' +
-      'use POST to request a copy that does not exist yet. 400 for ' +
-      'documents.',
+      'is made in the background as soon as a file is uploaded (videos: ' +
+      'full-size MP4; photos: JPEG, at most 1080px; documents: PDF or ' +
+      'DOCX, on every page). While it is `queued` or `processing`, ask ' +
+      'again every few seconds. `failed`: e.g. a password-protected PDF. ' +
+      'Read-only: use POST to request a copy that does not exist yet.',
   })
   @ApiParam({ name: 'mediaId', example: '665f1c2e8b3a4d0012ab34cd' })
   @ApiSuccessResponse(WatermarkResponseDto)
@@ -173,7 +173,7 @@ export class MediaController {
   @Post(':mediaId/watermark')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Get or request the watermarked copy of a video or photo',
+    summary: 'Get or request the watermarked copy of an upload',
     description:
       'Same answer as GET, but queues the copy when there is none (uploads ' +
       'from before watermarking existed). Safe to call repeatedly: an ' +

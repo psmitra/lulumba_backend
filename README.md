@@ -124,7 +124,7 @@ Uploads stay the main file. In the background, a worker using FFmpeg (installed 
 |---|---|
 | Video | A JPEG preview frame, at most 720px, to show before the video loads (`thumbnailUrl`, made first); a watermarked copy at full size (`watermarkedUrl`, "Download with watermark"); and clean 360p / 480p / 720p copies up to the video's own size, never enlarged (`qualities`) |
 | Photo | A watermarked JPEG, longest side 1080px, turned upright from the EXIF orientation (`watermarkedUrl`) |
-| Document | None |
+| Document (script) | The same PDF or Word file with the watermark on every page (`watermarkedUrl`). Password-protected files can't be watermarked; their job fails and only the original is offered |
 
 The watermark is the logo (`WATERMARK_LOGO_PATH`) and the creator's @username. Copies don't count toward the storage quota, can't be attached to posts, and are deleted with their original. `WATERMARK_ENABLED`, `VIDEO_RENDITIONS_ENABLED` and `VIDEO_THUMBNAILS_ENABLED` turn each kind off. `WATERMARK_WORKER_ENABLED=false` only queues jobs, for API servers when a separate process runs the worker. Videos uploaded before thumbnails and renditions existed have neither until they are backfilled. The FFmpeg in Debian may not decode HEIC, AVIF or JXL photos; their jobs fail and the photo is shown without a watermarked copy.
 

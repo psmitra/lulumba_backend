@@ -25,15 +25,16 @@ import type { WatermarkResponseDto } from '../dto/media-response.dto.js';
 export const DEFAULT_WATERMARK_PROFILE = 'default';
 
 /** The job that makes each media type's watermarked copy. */
-const JOB_TYPE: Partial<Record<MediaType, VideoJobType>> = {
+const JOB_TYPE: Record<MediaType, VideoJobType> = {
   [MediaType.Video]: VideoJobType.Watermark,
   [MediaType.Image]: VideoJobType.ImageWatermark,
+  [MediaType.Document]: VideoJobType.DocumentWatermark,
 };
 
 /**
- * Queues and reports the watermarked copy of a video or photo ("Download
- * with watermark"). Every ready upload is queued right away; the FFmpeg work
- * happens in MediaProcessingWorker, never in a request.
+ * Queues and reports the watermarked copy of a video, photo or document
+ * ("Download with watermark"). Every ready upload is queued right away; the
+ * work happens in MediaProcessingWorker, never in a request.
  */
 @Injectable()
 export class WatermarkService {
@@ -50,7 +51,7 @@ export class WatermarkService {
   }
 
   /**
-   * Queues the watermarked copy of a just-uploaded video or photo. Never
+   * Queues the watermarked copy of a just-uploaded file. Never
    * throws: a failure here must not fail the upload (the copy can still be
    * requested later through `request`).
    */
@@ -156,20 +157,16 @@ function notReady(status: WatermarkStatus): WatermarkResponseDto {
 
 function isWatermarkable(media: MediaEntity): boolean {
   return (
-    JOB_TYPE[media.mediaType] !== undefined &&
     !GENERATED_VARIANTS.includes(media.variant) &&
     media.status === MediaStatus.Ready &&
     !media.deletedAt
   );
 }
 
-/** The job type for an original video or photo; 400 for anything else. */
+/** The job type for an original upload; 400 for a generated file. */
 function jobTypeFor(media: MediaEntity): VideoJobType {
-  const jobType = JOB_TYPE[media.mediaType];
-  if (!jobType || GENERATED_VARIANTS.includes(media.variant)) {
-    throw new BadRequestException(
-      'Only uploaded videos and photos have a watermarked copy',
-    );
+  if (GENERATED_VARIANTS.includes(media.variant)) {
+    throw new BadRequestException('Only uploads have a watermarked copy');
   }
-  return jobType;
+  return JOB_TYPE[media.mediaType];
 }
